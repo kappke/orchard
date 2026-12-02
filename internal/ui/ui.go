@@ -47,6 +47,8 @@ type (
 		sessions map[string]bool
 		states   map[string]status.State
 		current  string
+		parents  map[string]string // spawned session → session that spawned it
+		unread   map[string]int    // session → queued messages
 	}
 	doneMsg struct {
 		msg    string
@@ -66,6 +68,8 @@ type Model struct {
 	sessions map[string]bool
 	states   map[string]status.State
 	current  string
+	parents  map[string]string
+	unread   map[string]int
 	scanned  bool
 	focus    string          // row key to select after the next scan
 	picked   map[string]bool // repo paths shown in the sidebar; empty = all
@@ -116,7 +120,19 @@ func (m *Model) scan() tea.Cmd {
 func (m *Model) snapshot() tea.Cmd {
 	srv := m.srv
 	return func() tea.Msg {
-		snap := snapshotMsg{sessions: srv.Sessions(), states: status.ReadAll()}
+		snap := snapshotMsg{
+			sessions: srv.Sessions(), states: status.ReadAll(),
+			parents: map[string]string{}, unread: map[string]int{},
+		}
+		for name := range snap.sessions {
+			key := status.Key(srv.Socket, name)
+			if meta, ok := inbox.LoadMeta(key); ok && meta.Parent != "" {
+				_, snap.parents[name], _ = strings.Cut(meta.Parent, "/")
+			}
+			if n := inbox.Count(key); n > 0 {
+				snap.unread[name] = n
+			}
+		}
 		if tty := innerClient(); tty != "" {
 			snap.current = srv.ClientSession(tty)
 		}
@@ -141,6 +157,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case snapshotMsg:
 		m.expandNewSessions(msg.sessions)
 		m.sessions, m.states, m.current = msg.sessions, msg.states, msg.current
+		m.parents, m.unread = msg.parents, msg.unread
 	case reposMsg:
 		m.setRepos(msg)
 	case doneMsg:
@@ -401,8 +418,10 @@ func (m *Model) togglePicked(repo git.Repo) tea.Cmd {
 	return nil
 }
 
+// visible: picked repos, plus any repo with a live session, so sessions
+// spawned by agents in unpicked repos still show up.
 func (m *Model) visible(r git.Repo) bool {
-	return m.showAll || len(m.picked) == 0 || m.picked[r.Path]
+	return m.showAll || len(m.picked) == 0 || m.picked[r.Path] || m.repoHasSession(r)
 }
 
 // quit detaches from the outer orchard tmux (sessions keep running), or with
@@ -619,6 +638,14 @@ func (m *Model) move(d int) {
 	m.cursor = min(max(m.cursor+d, 0), max(len(m.rows())-1, 0))
 }
 
+func (m *Model) repoUnread(r git.Repo) int {
+	n := 0
+	for _, wt := range r.Worktrees {
+		n += m.unread[tmux.SessionName(r.Name, wt)]
+	}
+	return n
+}
+
 func (m *Model) repoHasSession(r git.Repo) bool {
 	for _, wt := range r.Worktrees {
 		if m.sessions[tmux.SessionName(r.Name, wt)] {
@@ -703,7 +730,8 @@ Alt+B  focus / hide sidebar
 Alt+S  same as Alt+B
 
 ● working  ! waiting
-○ idle     ✓ picked`
+○ idle     ✓ picked
+✉ unread   ↳ spawned by`
 
 var (
 	workingStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
@@ -787,6 +815,9 @@ func (m *Model) renderRow(r row, selected bool) string {
 		repo := m.repos[r.repo]
 		if arrow == "▸ " {
 			right = m.summaryGlyph(repo)
+			if m.repoUnread(repo) > 0 {
+				right += " " + waitingStyle.Render("✉")
+			}
 		}
 		if m.showAll && m.picked[repo.Path] {
 			right += " " + idleStyle.Render("✓")
@@ -803,7 +834,13 @@ func (m *Model) renderRow(r row, selected bool) string {
 		repo := m.repos[r.repo]
 		wt := repo.Worktrees[r.wt]
 		name := tmux.SessionName(repo.Name, wt)
-		label := truncate(wt.Label(), m.width-gw-2)
+		if n := m.unread[name]; n > 0 {
+			right += " " + waitingStyle.Render(fmt.Sprintf("✉%d", n))
+		}
+		if p := m.parents[name]; p != "" {
+			right += " " + dimStyle.Render("↳"+p)
+		}
+		label := truncate(wt.Label(), m.width-gw-2-lipgloss.Width(right))
 		if name == m.current {
 			label = currentStyle.Render(label)
 		}

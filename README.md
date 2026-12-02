@@ -14,6 +14,8 @@ A tmux sidebar listing every git repo and worktree under `~/projects`, with live
 
 `●` Claude working · `!` Claude waiting for you · `○` session open, idle · blank = no session
 
+`✉2` messages waiting to be delivered · `↳api` session spawned by `api` · repos with a live session always show, even when not picked
+
 ## Install
 
 ```sh
