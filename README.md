@@ -1,0 +1,122 @@
+# orchard
+
+A tmux sidebar listing every git repo and worktree under `~/projects`, with live Claude Code status per session.
+
+```
+┌ sidebar ─────────────────┬ inner tmux (-L work) ───────────────┐
+│ ▾ api                 me │                                     │
+│ ├── ● main               │   ai │ term │ code                  │
+│ └── ! feat/auth          │                                     │
+│ ▸ frontend          ! me │                                     │
+│ ▸ auth-api          work │                                     │
+└──────────────────────────┴─────────────────────────────────────┘
+```
+
+`●` Claude working · `!` Claude waiting for you · `○` session open, idle · blank = no session
+
+## Install
+
+```sh
+go build -o ~/.local/bin/orchard ./cmd/orchard
+orchard install-hooks        # once per binary location; re-run after moving it
+orchard                      # from a plain terminal (not inside tmux)
+```
+
+`install-hooks` adds the hooks to `settings.json` in every account dir from the config, plus `$CLAUDE_CONFIG_DIR` when it's set. It backs up each file to `settings.json.orchard.bak` first. `orchard remove-hooks` removes them again.
+
+## Keys
+
+| key | action |
+|---|---|
+| `j` / `k` | move |
+| `enter` | open the session (create if missing) and focus it; on a repo row, opens the main worktree |
+| `h` / `l`, `space` | collapse / expand a folder or repo; `h` on something already collapsed jumps to its parent folder |
+| `w` | new worktree for the selected repo: type a branch; an existing local/remote branch is checked out, otherwise it's created from HEAD |
+| `x` | kill the selected session (asks y/N) |
+| `/` | filter repos by name (`esc` clears) |
+| `s` | pick / unpick the repo under the cursor; on a folder, picks every repo inside (or unpicks them all if they are all picked) |
+| `a` | toggle between picked repos (flat list) and all repos (folder tree; picked repos show `✓`, folders show how many are picked) |
+| `r` | rescan repos and worktrees |
+| `?` | key help |
+| `q` | detach: close the window, everything keeps running; `orchard` reopens it |
+| `Q` | quit: shut down the sidebar layout. Project sessions on `-L work` keep running |
+| `<` / `>` | make the sidebar narrower / wider (or drag the border with the mouse) |
+| **`Alt+B`** / **`Alt+S`** | in a session: focus the sidebar · in the sidebar: hide it · hidden: show and focus it |
+
+## Picking projects
+
+Until you pick a repo, the sidebar shows every repo it finds. After the first `s`, it shows only your picks. To add more, press `a`, find a repo (`/` to filter), press `s`, then press `a` again.
+
+Picks are saved to `~/.config/orchard/projects`: one path per line, `~` allowed, `#` comments. You can edit this file by hand; restart the sidebar to apply the changes.
+
+To stop the project sessions too: `tmux -L work kill-server`.
+
+Clicking a pane with the mouse also moves focus.
+
+## How it works
+
+- **Two tmux servers.** The outer server (`tmux -L orchard`) holds two panes: `orchard ui` and `tmux -L work attach`. It has no prefix and no status bar, so every key except `Alt+B` reaches the inner tmux. The inner server loads your normal `~/.config/tmux/tmux.conf` (prefix `C-k`).
+- **Sessions.** The main worktree's session is named `repo`; a linked worktree's is `repo/<dir>`. `.`, `:` and whitespace become `_`. Each new session gets windows `ai` (`claude`), `term` and `code` (`nvim .`), with `CLAUDE_CONFIG_DIR` set for the session.
+- **Worktrees** created with `w` go to `<repo>.worktrees/<branch>` next to the repo (a `/` in the branch name becomes `-`).
+- **Status.** Claude Code hooks call `orchard hook <state>`. It looks up the tmux session of the pane Claude runs in and writes `$XDG_RUNTIME_DIR/orchard/<socket>%2F<session>.json`. The sidebar polls every 2s.
+
+  | hook | state |
+  |---|---|
+  | SessionStart | idle |
+  | Stop | idle, or deliver waiting messages (see below) |
+  | UserPromptSubmit, PostToolUse | working |
+  | PermissionRequest, Notification (`permission_prompt`, `elicitation_dialog`) | waiting |
+  | SessionEnd | removed |
+
+## Agents working across repos
+
+An agent can hand work in other repos to new Claude sessions instead of editing them itself:
+
+```sh
+orchard list --json                                   # repos, worktrees, sessions, status
+orchard spawn web --branch feat/accounts --brief "…"  # new worktree + session; Claude starts on the brief
+orchard spawn web --here --brief "…"                  # same, in the main checkout
+orchard send web/feat-accounts "also keep /users"     # follow-up instructions
+orchard report "done: renamed, redirect added"        # from a spawned session, to its parent
+```
+
+- **`spawn`** creates `<repo>.worktrees/<branch>` (or reuses the worktree already on that branch), opens the session with that repo's account, and starts `claude` on a brief. The brief says where to work and how to report back. Your view stays where it is. If the session already exists, the brief is sent to it as a message.
+- **Messages** (`send`, `report`) wait in an inbox (`$XDG_RUNTIME_DIR/orchard/inbox/`):
+  - if the target's Claude is idle, the message is typed in straight away
+  - if it is working or waiting on you, the message goes in when it finishes its turn: the Stop hook hands it to Claude as its next instruction
+- **Desktop notifications** for sessions you are not looking at:
+  - a session was spawned
+  - a session needs you (permission prompt or question)
+  - a session finished its turn
+  - a child session reported back
+
+  They use `notify-send` when installed, otherwise D-Bus via `busctl`.
+
+`--brief -` and `send <session> -` read from stdin; `--brief-file <path>` reads a file.
+
+## Config
+
+`~/.config/orchard/config.toml` — see [`config.example.toml`](config.example.toml). The built-in defaults match that file.
+
+To change the outer layout or keys without rebuilding, copy `internal/launch/outer.tmux.conf` to `~/.config/orchard/outer.tmux.conf`. It's used for new outer sessions (`tmux -L orchard kill-server` to restart).
+
+## Terminal setup for Alt+B / Alt+S
+
+The terminal must send `ESC b` / `ESC s` for these shortcuts. Both keys are taken by the outer tmux, so apps inside sessions never receive them.
+
+**macOS:** make Option act as Alt.
+- Ghostty: `macos-option-as-alt = true`
+- Kitty: `macos_option_as_alt yes`
+- iTerm2: Settings → Profiles → Keys → Left Option key → `Esc+`
+
+**Linux:** Alt+B works as is. To use Super+B instead, have the terminal translate it:
+- Ghostty: `keybind = super+b=text:\x1bb` (and `super+s=text:\x1bs`)
+- Kitty: `map super+b send_text all \x1bb` (and `map super+s send_text all \x1bs`)
+
+> The desktop environment and window manager see Super shortcuts before the terminal does. If Hyprland, GNOME, KDE, etc. bind Super+B, the terminal never receives it. Unbind it there or choose another key.
+
+## Development
+
+```sh
+go test ./...
+```

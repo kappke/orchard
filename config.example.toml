@@ -1,0 +1,33 @@
+# ~/.config/orchard/config.toml
+# Without this file, orchard uses exactly these values.
+
+root = "~/projects"          # scanned recursively for git repos
+editor = "nvim"              # defaults to $EDITOR
+socket = "work"              # inner tmux server: tmux -L work
+sidebar_width = 30           # starting width; resizing (`<` `>` or mouse drag) is remembered in ~/.local/state/orchard/sidebar-width
+
+# Folder names never descended into while scanning (repos with these names
+# are still found). Omit to use the built-in list.
+# prune = ["node_modules", "vendor", "archive"]
+
+# Windows created for each new session, in order. The first one is focused.
+# [[windows]]
+# name = "ai"
+# cmd = "claude"
+# [[windows]]
+# name = "term"
+# [[windows]]
+# name = "code"
+# cmd = "nvim ."
+
+# Claude accounts. Each session gets CLAUDE_CONFIG_DIR from the first account
+# (alphabetical) whose `repos` glob matches the repo path; otherwise the
+# default. `*` stays inside one folder, `**` crosses folders.
+default_account = "me"
+
+[accounts.me]
+dir = "~/.claude"
+
+[accounts.work]
+dir = "~/.claude-work"
+repos = ["~/projects/work/**"]

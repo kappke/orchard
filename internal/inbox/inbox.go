@@ -1,0 +1,127 @@
+// Package inbox holds messages between agent sessions (orchard send/report)
+// until they can be delivered, plus metadata about spawned sessions.
+// Everything is keyed by status.Key(socket, session).
+package inbox
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"orchard/internal/status"
+)
+
+type Message struct {
+	From string    `json:"from"`
+	Text string    `json:"text"`
+	Time time.Time `json:"time"`
+}
+
+func dir(key string) string {
+	return filepath.Join(status.Dir(), "inbox", url.PathEscape(key))
+}
+
+func Put(key string, m Message) error {
+	d := dir(key)
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		return err
+	}
+	if m.Time.IsZero() {
+		m.Time = time.Now()
+	}
+	data, _ := json.Marshal(m)
+	name := fmt.Sprintf("%020d-%d", m.Time.UnixNano(), os.Getpid())
+	tmp := filepath.Join(d, "."+name)
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(d, name+".json"))
+}
+
+// Take removes and returns all pending messages, oldest first. Each file is
+// claimed by rename, so concurrent deliverers never deliver one twice.
+func Take(key string) []Message {
+	var msgs []Message
+	for _, name := range pending(key) {
+		path := filepath.Join(dir(key), name)
+		claimed := path + ".taken"
+		if os.Rename(path, claimed) != nil {
+			continue
+		}
+		data, err := os.ReadFile(claimed)
+		_ = os.Remove(claimed)
+		var m Message
+		if err == nil && json.Unmarshal(data, &m) == nil {
+			msgs = append(msgs, m)
+		}
+	}
+	return msgs
+}
+
+func Count(key string) int {
+	return len(pending(key))
+}
+
+func pending(key string) []string {
+	entries, _ := os.ReadDir(dir(key))
+	var names []string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".json") && !strings.HasPrefix(e.Name(), ".") {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// Format renders messages as one prompt for Claude.
+func Format(msgs []Message) string {
+	var b strings.Builder
+	for i, m := range msgs {
+		if i > 0 {
+			b.WriteString("\n\n")
+		}
+		fmt.Fprintf(&b, "[orchard] Message from session %q:\n%s", m.From, m.Text)
+	}
+	return b.String()
+}
+
+// Meta describes a session created by `orchard spawn`.
+type Meta struct {
+	Parent  string    `json:"parent"` // status key of the spawning session
+	Branch  string    `json:"branch"`
+	Brief   string    `json:"brief"` // path of the brief file
+	Created time.Time `json:"created"`
+}
+
+func metaPath(key string) string {
+	return filepath.Join(status.Dir(), "meta", url.PathEscape(key)+".json")
+}
+
+func SaveMeta(key string, m Meta) error {
+	if err := os.MkdirAll(filepath.Dir(metaPath(key)), 0o700); err != nil {
+		return err
+	}
+	data, _ := json.MarshalIndent(m, "", "  ")
+	return os.WriteFile(metaPath(key), data, 0o600)
+}
+
+func LoadMeta(key string) (Meta, bool) {
+	data, err := os.ReadFile(metaPath(key))
+	var m Meta
+	if err != nil || json.Unmarshal(data, &m) != nil {
+		return Meta{}, false
+	}
+	return m, true
+}
+
+// Forget drops a killed session's inbox and metadata.
+func Forget(key string) {
+	_ = os.RemoveAll(dir(key))
+	_ = os.Remove(metaPath(key))
+}

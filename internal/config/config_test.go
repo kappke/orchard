@@ -1,0 +1,52 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestGlobMatch(t *testing.T) {
+	cases := []struct {
+		pattern, path string
+		want          bool
+	}{
+		{"/h/projects/work/**", "/h/projects/work/api", true},
+		{"/h/projects/work/**", "/h/projects/work/a/b", true},
+		{"/h/projects/work/**", "/h/projects/work", true},
+		{"/h/projects/work/**", "/h/projects/workshop", false},
+		{"/h/projects/*/api", "/h/projects/x/api", true},
+		{"/h/projects/*/api", "/h/projects/x/y/api", false},
+		{"/h/**/api", "/h/a/b/api", true},
+		{"/h/p/a?i", "/h/p/api", true},
+		{"/h/p.x/*", "/h/pyx/a", false},
+	}
+	for _, c := range cases {
+		if got := GlobMatch(c.pattern, c.path); got != c.want {
+			t.Errorf("GlobMatch(%q, %q) = %v", c.pattern, c.path, got)
+		}
+	}
+}
+
+func TestAccountFor(t *testing.T) {
+	c := &Config{
+		DefaultAccount: "me",
+		Accounts: map[string]Account{
+			"me":   {Dir: "/h/.claude"},
+			"work": {Dir: "/h/.claude-work", Repos: []string{"/h/projects/work/**"}},
+		},
+	}
+	if name, a := c.AccountFor("/h/projects/work/api"); name != "work" || a.Dir != "/h/.claude-work" {
+		t.Errorf("work repo -> %s %s", name, a.Dir)
+	}
+	if name, _ := c.AccountFor("/h/projects/orchard"); name != "me" {
+		t.Errorf("personal repo -> %s", name)
+	}
+}
+
+func TestParseProjects(t *testing.T) {
+	t.Setenv("HOME", "/h")
+	got := ParseProjects(strings.NewReader("# comment\n~/projects/api\n\n  /abs/web/  \n"))
+	if len(got) != 2 || !got["/h/projects/api"] || !got["/abs/web"] {
+		t.Fatalf("got %v", got)
+	}
+}
