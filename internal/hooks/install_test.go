@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -87,4 +88,39 @@ func read(t *testing.T, path string) map[string]any {
 func command(group any) string {
 	h := group.(map[string]any)["hooks"].([]any)[0].(map[string]any)
 	return h["command"].(string)
+}
+
+func TestAllowRulesMergeAndRemove(t *testing.T) {
+	settings := map[string]any{"permissions": map[string]any{
+		"allow": []any{"Bash(npm test:*)", "Bash(orchard spawn:*)"},
+		"deny":  []any{"Bash(rm:*)"},
+	}}
+	merged := Merge(settings, "/bin/orchard", false)
+	perms := merged["permissions"].(map[string]any)
+	allow := perms["allow"].([]any)
+	if len(allow) != 1+len(allowRules) || allow[0] != "Bash(npm test:*)" {
+		t.Fatalf("allow = %v", allow)
+	}
+	merged = Merge(merged, "/bin/orchard", true)
+	perms = merged["permissions"].(map[string]any)
+	if got := perms["allow"].([]any); len(got) != 1 || perms["deny"] == nil {
+		t.Fatalf("after remove: %v", perms)
+	}
+}
+
+func TestInstallSkill(t *testing.T) {
+	dir := t.TempDir()
+	if err := InstallSkill(dir, false); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "skills", "orchard-delegate", "SKILL.md"))
+	if err != nil || !strings.Contains(string(data), "name: orchard-delegate") {
+		t.Fatalf("skill not written: %v", err)
+	}
+	if err := InstallSkill(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "skills", "orchard-delegate")); !os.IsNotExist(err) {
+		t.Fatal("skill not removed")
+	}
 }

@@ -18,11 +18,16 @@ A tmux sidebar listing every git repo and worktree under `~/projects`, with live
 
 ```sh
 go build -o ~/.local/bin/orchard ./cmd/orchard
-orchard install-hooks        # once per binary location; re-run after moving it
+orchard install              # once per binary location; re-run after moving it or updating
 orchard                      # from a plain terminal (not inside tmux)
 ```
 
-`install-hooks` adds the hooks to `settings.json` in every account dir from the config, plus `$CLAUDE_CONFIG_DIR` when it's set. It backs up each file to `settings.json.orchard.bak` first. `orchard remove-hooks` removes them again.
+`install` sets up every account dir from the config, plus `$CLAUDE_CONFIG_DIR` when it's set:
+- status hooks in `settings.json` (backed up to `settings.json.orchard.bak` first)
+- allow rules for `orchard list`, `spawn`, `send` and `report`, so agents can delegate without a permission prompt
+- the `orchard-delegate` skill (`skills/orchard-delegate/SKILL.md`), which teaches agents to delegate work in other repos instead of editing them
+
+`orchard uninstall` removes all three. The old names `install-hooks` / `remove-hooks` still work.
 
 ## Keys
 

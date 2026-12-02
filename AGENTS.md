@@ -8,7 +8,7 @@ orchard: a Go (bubbletea) tmux sidebar for repos/worktrees with Claude Code stat
 - `internal/git` — repo discovery (`FindRepos`), `git worktree list --porcelain` parsing, worktree creation.
 - `internal/tmux` — `Server{Socket}` wrapper around `tmux -L`, session naming. Always strips `TMUX`/`TMUX_PANE` for inner-server calls.
 - `internal/status` — per-session JSON state files; `Hook` is the Claude Code hook entry point.
-- `internal/hooks` — merges hooks into each `CLAUDE_CONFIG_DIR/settings.json`. Recognizes its own entries by `orchard hook <state>`.
+- `internal/hooks` — `orchard install`: hooks and allow rules in each `CLAUDE_CONFIG_DIR/settings.json` (recognizes its own hooks by `orchard hook <event>`), plus the embedded `skill/SKILL.md` (orchard-delegate). Edit the skill there and re-run `orchard install`.
 - `internal/launch` — creates the outer `-L orchard` session; `outer.tmux.conf` is embedded.
 - `internal/ui` — the sidebar model.
 - `internal/workspace` — repo lookup and `Ensure` (create the session for a worktree); shared by the UI and the CLI.

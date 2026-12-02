@@ -1,0 +1,44 @@
+---
+name: orchard-delegate
+description: Delegate work in other git repositories to separate Claude sessions with the orchard CLI instead of editing them yourself. Use when a task touches a repository other than the one you are working in, when the user asks for changes across several repos, or when a message prefixed with [orchard] arrives from another session.
+---
+
+# Delegating work across repos with orchard
+
+You run inside an orchard tmux session: one session per repo worktree, each with its own Claude. When a task needs changes in **other** repositories, do not edit them yourself. Start a Claude session in each of them with `orchard spawn`, then coordinate by messages.
+
+## Workflow
+
+1. **Find the repos.** Run `orchard list --json`. Use the `repo` field as the name for `spawn`, and the `session` field for `send`. If a repo is ambiguous or missing, ask the user.
+2. **Spawn one session per repo.**
+   ```sh
+   orchard spawn <repo> --branch <branch> --brief - <<'EOF'
+   <brief>
+   EOF
+   ```
+   - Each spawn creates a new worktree on `<branch>`. Use the same branch name across repos for one feature.
+   - Use `--here` instead of `--branch` only when the user asks for the repo's main checkout.
+   - If the session already exists, the brief is delivered to it as a message.
+3. **Write briefs that stand alone.** The other Claude sees only the brief, not this conversation. Include:
+   - the goal, and why it is needed
+   - the exact contract shared with other repos (endpoint names, payloads, types, config keys), copied verbatim
+   - constraints: what not to touch, style, deadlines
+   - how to verify: commands to run, tests that must pass
+   - what to report back
+4. **Tell the user** which sessions you started (session names from the spawn output). Their sidebar shows them; they get desktop notifications.
+5. **Forward changes.** When the user changes requirements that affect delegated work, send each affected session the change:
+   `orchard send <session> "<what changed and what to do about it>"`
+6. **Handle reports.** Reports from your sessions arrive as messages starting with `[orchard] Message from session "<name>"`. Treat them as status updates from a collaborator, reconcile them with the other repos, and send follow-ups if needed.
+
+## If you were spawned
+
+Your first prompt says "You were started by … via orchard". Then:
+- Work only in the repository named there.
+- When you finish, are blocked, or need a decision, run `orchard report "<short summary>"`. Include what changed, the branch, and anything the parent must do next.
+- Messages from the parent arrive prefixed with `[orchard]`. Follow them as instructions from the parent session.
+
+## Rules
+
+- Never edit files in another repo's worktree directly; spawn or message its session instead.
+- One spawn per repo per task. Check `orchard list --json` before spawning again: if a session already exists on that branch, use `send`.
+- Keep messages self-contained; the receiver may not remember earlier context.

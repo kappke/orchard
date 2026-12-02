@@ -19,8 +19,9 @@ const usage = `orchard — tmux project/worktree sidebar
 
   orchard                  open (or reattach to) the sidebar layout
   orchard ui               run only the sidebar TUI
-  orchard install-hooks    add Claude status hooks to every configured CLAUDE_CONFIG_DIR
-  orchard remove-hooks     remove them again
+  orchard install          set up every configured CLAUDE_CONFIG_DIR: status hooks,
+                           allow rules for the agent commands, orchard-delegate skill
+  orchard uninstall        remove all of that again
 
 For agents (work across repos by delegating):
   orchard list [--json]                     repos, worktrees, sessions and Claude status
@@ -115,8 +116,8 @@ func run(args []string) error {
 			return launch.SaveWidth()
 		}
 		return launch.RestoreWidth(cfg)
-	case "install-hooks", "remove-hooks":
-		return installHooks(cfg, cmd == "remove-hooks")
+	case "install", "install-hooks", "uninstall", "remove-hooks":
+		return install(cfg, cmd == "uninstall" || cmd == "remove-hooks")
 	case "-h", "--help", "help":
 		fmt.Print(usage)
 		return nil
@@ -125,7 +126,7 @@ func run(args []string) error {
 	return fmt.Errorf("unknown command %q", cmd)
 }
 
-func installHooks(cfg *config.Config, remove bool) error {
+func install(cfg *config.Config, remove bool) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -139,15 +140,18 @@ func installHooks(cfg *config.Config, remove bool) error {
 	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
 		dirs[config.Expand(d)] = true
 	}
+	verb := "installed"
+	if remove {
+		verb = "removed"
+	}
 	for dir := range dirs {
 		if err := hooks.Install(dir, exe, remove); err != nil {
 			return fmt.Errorf("%s: %w", dir, err)
 		}
-		verb := "installed"
-		if remove {
-			verb = "removed"
+		if err := hooks.InstallSkill(dir, remove); err != nil {
+			return fmt.Errorf("%s: %w", dir, err)
 		}
-		fmt.Printf("%s hooks in %s/settings.json\n", verb, dir)
+		fmt.Printf("%s hooks, allow rules and orchard-delegate skill in %s\n", verb, dir)
 	}
 	return nil
 }

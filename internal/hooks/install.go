@@ -1,8 +1,10 @@
-// Package hooks merges orchard's status hooks into Claude Code settings.json
-// files, one per CLAUDE_CONFIG_DIR.
+// Package hooks installs orchard into Claude Code config dirs (one per
+// CLAUDE_CONFIG_DIR): status hooks and allow rules in settings.json, and the
+// orchard-delegate skill.
 package hooks
 
 import (
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -12,6 +14,20 @@ import (
 )
 
 const marker = " hook "
+
+//go:embed skill/SKILL.md
+var skillMD []byte
+
+const skillName = "orchard-delegate"
+
+// allowRules let agents run the delegation commands without a permission
+// prompt in every session.
+var allowRules = []string{
+	"Bash(orchard list:*)",
+	"Bash(orchard spawn:*)",
+	"Bash(orchard send:*)",
+	"Bash(orchard report:*)",
+}
 
 type event struct {
 	name, matcher, state string
@@ -102,6 +118,7 @@ func Merge(settings map[string]any, exe string, remove bool) map[string]any {
 	} else {
 		settings["hooks"] = hooks
 	}
+	mergeAllow(settings, remove)
 	return settings
 }
 
@@ -134,4 +151,49 @@ func shellQuote(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func mergeAllow(settings map[string]any, remove bool) {
+	perms, _ := settings["permissions"].(map[string]any)
+	if perms == nil {
+		perms = map[string]any{}
+	}
+	ours := map[string]bool{}
+	for _, r := range allowRules {
+		ours[r] = true
+	}
+	list, _ := perms["allow"].([]any)
+	var kept []any
+	for _, r := range list {
+		if rule, _ := r.(string); !ours[rule] {
+			kept = append(kept, r)
+		}
+	}
+	if !remove {
+		for _, r := range allowRules {
+			kept = append(kept, r)
+		}
+	}
+	if len(kept) == 0 {
+		delete(perms, "allow")
+	} else {
+		perms["allow"] = kept
+	}
+	if len(perms) == 0 {
+		delete(settings, "permissions")
+	} else {
+		settings["permissions"] = perms
+	}
+}
+
+// InstallSkill writes (or with remove, deletes) <dir>/skills/orchard-delegate.
+func InstallSkill(dir string, remove bool) error {
+	skillDir := filepath.Join(dir, "skills", skillName)
+	if remove {
+		return os.RemoveAll(skillDir)
+	}
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(skillDir, "SKILL.md"), skillMD, 0o644)
 }
