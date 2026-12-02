@@ -35,6 +35,11 @@ const (
 	help
 )
 
+const (
+	sessionsPanel = iota
+	reposPanel
+)
+
 type row struct {
 	repo  int    // -1 for folder rows
 	wt    int    // -1 for the repo header
@@ -82,8 +87,11 @@ type Model struct {
 	picked   map[string]bool // repo paths shown in the sidebar; empty = all
 	showAll  bool
 
-	cursor, offset int
-	width, height  int
+	panel                  int
+	blurred                bool // the work pane has tmux focus, not the sidebar
+	cursor, offset         int  // repos panel
+	sessCursor, sessOffset int  // sessions panel
+	width, height          int
 
 	mode   mode
 	input  string
@@ -108,8 +116,9 @@ func Run(cfg *config.Config) error {
 		sessions: map[string]bool{},
 		states:   map[string]status.State{},
 		msg:      "scanning…",
+		panel:    reposPanel,
 	}
-	_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
+	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithReportFocus()).Run()
 	return err
 }
 
@@ -202,6 +211,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+	case tea.FocusMsg:
+		m.blurred = false
+	case tea.BlurMsg:
+		m.blurred = true
 	case tickMsg:
 		return m, tea.Batch(m.snapshot(), tick())
 	case worktreeTick:
@@ -353,8 +366,18 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 		return tea.Batch(cmds...)
 	}
 
+	if m.panel == sessionsPanel {
+		if cmd, handled := m.sessionKey(k); handled {
+			return cmd
+		}
+	}
+
 	rows := m.rows()
 	switch k.String() {
+	case "1":
+		m.panel = sessionsPanel
+	case "2":
+		m.panel = reposPanel
 	case "q", "ctrl+c":
 		return quit(false)
 	case "Q":
@@ -447,6 +470,43 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
+// sessionKey handles keys while the sessions panel is focused. Keys it
+// doesn't handle fall through to the global bindings; repo-only keys are
+// swallowed.
+func (m *Model) sessionKey(k tea.KeyMsg) (tea.Cmd, bool) {
+	order := m.sessionOrder()
+	switch k.String() {
+	case "j", "down":
+		m.sessCursor++
+	case "k", "up":
+		m.sessCursor--
+	case "g", "home":
+		m.sessCursor = 0
+	case "G", "end":
+		m.sessCursor = len(order) - 1
+	case "enter":
+		if r, ok := m.selectedSession(order); ok {
+			return m.open(m.repos[r.repo], m.repos[r.repo].Worktrees[r.wt]), true
+		}
+	case "x":
+		if r, ok := m.selectedSession(order); ok {
+			name := tmux.SessionName(m.repos[r.repo].Name, m.repos[r.repo].Worktrees[r.wt])
+			m.confirm("kill "+name+"?", func() tea.Cmd { return m.kill(name) })
+		}
+	case "q", "ctrl+c", "Q", "?", "<", ">", "alt+up", "alt+down", "r", "1", "2":
+		return nil, false
+	}
+	m.sessCursor = min(max(m.sessCursor, 0), max(len(order)-1, 0))
+	return nil, true
+}
+
+func (m *Model) selectedSession(order []row) (row, bool) {
+	if m.sessCursor < 0 || m.sessCursor >= len(order) {
+		return row{}, false
+	}
+	return order[m.sessCursor], true
+}
+
 func (m *Model) promptKey(k tea.KeyMsg, submit func(string) tea.Cmd) tea.Cmd {
 	switch k.Type {
 	case tea.KeyEnter:
@@ -527,7 +587,8 @@ func (m *Model) deleteWorktree(repo git.Repo, wt git.Worktree) tea.Cmd {
 }
 
 // sessionOrder lists running sessions in sidebar order, including those
-// inside collapsed repos and folders.
+// inside collapsed repos and folders, with spawned ones nested under their
+// parent.
 func (m *Model) sessionOrder() []row {
 	var order []row
 	seen := map[int]bool{}
@@ -543,7 +604,55 @@ func (m *Model) sessionOrder() []row {
 			}
 		}
 	}
-	return order
+	return nestSessions(order, m.sessionNameOf, m.parents)
+}
+
+func (m *Model) sessionNameOf(r row) string {
+	return tmux.SessionName(m.repos[r.repo].Name, m.repos[r.repo].Worktrees[r.wt])
+}
+
+// nestSessions puts each session under the running session that spawned it,
+// keeping sidebar order among siblings, and sets the tree connectors.
+func nestSessions(order []row, nameOf func(row) string, parents map[string]string) []row {
+	running := map[string]bool{}
+	for _, r := range order {
+		running[nameOf(r)] = true
+	}
+	children := map[string][]row{}
+	var roots []row
+	for _, r := range order {
+		if p := parents[nameOf(r)]; running[p] && p != nameOf(r) {
+			children[p] = append(children[p], r)
+		} else {
+			roots = append(roots, r)
+		}
+	}
+	var out []row
+	seen := map[string]bool{}
+	var add func(rs []row, lead string, top bool)
+	add = func(rs []row, lead string, top bool) {
+		for k, r := range rs {
+			name := nameOf(r)
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			childLead := ""
+			if !top {
+				r.guide, childLead = branch(lead, k == len(rs)-1)
+			}
+			out = append(out, r)
+			add(children[name], childLead, false)
+		}
+	}
+	add(roots, "", true)
+	// Sessions in a parent cycle have no root; list them flat.
+	for _, r := range order {
+		if !seen[nameOf(r)] {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // allRows is rows() with every folder open, for ordering.
@@ -584,6 +693,7 @@ func (m *Model) cycle(forward bool) tea.Cmd {
 		i = (i - 1 + len(order)) % len(order)
 	}
 	target := order[i]
+	m.sessCursor = i
 	repo := m.repos[target.repo]
 	name := tmux.SessionName(repo.Name, repo.Worktrees[target.wt])
 	m.current = name
@@ -928,7 +1038,8 @@ const (
 	folderOpen   = "\uf07c"
 )
 
-const helpText = `enter  open session
+const helpText = `1 / 2  sessions / repos panel
+enter  open session
 j / k  move
 h / l  collapse / expand
 w      new worktree
@@ -958,45 +1069,128 @@ var (
 	currentStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("4")).Bold(true)
 	selectedStyle = lipgloss.NewStyle().Reverse(true)
 	dirStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
+	// Blue bold matches the inner tmux status bar.
+	focusStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("4")).Bold(true)
+	borderStyle = lipgloss.NewStyle()
 )
 
 func (m *Model) View() string {
 	if m.width == 0 {
 		return ""
 	}
-	rows := m.rows()
-	listHeight := max(m.height-2, 1)
-	if m.cursor < m.offset {
-		m.offset = m.cursor
-	}
-	if m.cursor >= m.offset+listHeight {
-		m.offset = m.cursor - listHeight + 1
-	}
-	m.offset = min(m.offset, max(len(rows)-listHeight, 0))
-
-	var b strings.Builder
+	avail := max(m.height-1, 1)
 	if m.mode == help {
 		lines := strings.Split(helpText, "\n")
-		for i := 0; i < listHeight+1; i++ {
-			if i < len(lines) {
-				b.WriteString(truncate(lines[i], m.width))
-			}
-			b.WriteByte('\n')
+		return box("Keys", lines, m.width, avail, !m.blurred, len(lines), 0) + "\n" + m.footer()
+	}
+
+	order := m.sessionOrder()
+	m.sessCursor = min(max(m.sessCursor, 0), max(len(order)-1, 0))
+	sessRows := min(max(len(order), 1), max((avail-2)/3, 1))
+	sessHeight, reposHeight := sessRows+2, avail-sessRows-2
+	if reposHeight < 3 {
+		// Too short for both: show only the focused panel.
+		sessHeight, reposHeight = avail, avail
+	}
+
+	var panels []string
+	if reposHeight == avail && m.panel == reposPanel {
+		sessHeight = 0
+	}
+	if sessHeight > 0 {
+		panels = append(panels, m.sessionsBox(order, sessHeight))
+	}
+	if reposHeight == avail && m.panel == sessionsPanel {
+		reposHeight = 0
+	}
+	if reposHeight > 0 {
+		panels = append(panels, m.reposBox(reposHeight))
+	}
+	return strings.Join(panels, "\n") + "\n" + m.footer()
+}
+
+func (m *Model) sessionsBox(order []row, height int) string {
+	h, w := max(height-2, 0), m.width-2
+	m.sessOffset = scroll(m.sessCursor, m.sessOffset, len(order), h)
+	var lines []string
+	if len(order) == 0 {
+		lines = append(lines, dimStyle.Render(truncate("no sessions", w)))
+	}
+	for i := m.sessOffset; i < len(order) && i < m.sessOffset+h; i++ {
+		lines = append(lines, m.renderSession(order[i], m.panel == sessionsPanel && i == m.sessCursor, w))
+	}
+	return box("[1]─Sessions", lines, m.width, height, m.panel == sessionsPanel && !m.blurred, len(order), m.sessOffset)
+}
+
+func (m *Model) reposBox(height int) string {
+	rows := m.rows()
+	h, w := max(height-2, 0), m.width-2
+	m.offset = scroll(m.cursor, m.offset, len(rows), h)
+	var lines []string
+	for i := m.offset; i < len(rows) && i < m.offset+h; i++ {
+		lines = append(lines, m.renderRow(rows[i], m.panel == reposPanel && i == m.cursor, w))
+	}
+	title := "[2]─Repos"
+	if m.showAll {
+		title = "[2]─All repos"
+	}
+	if m.filter != "" {
+		title += "─/" + m.filter
+	}
+	return box(title, lines, m.width, height, m.panel == reposPanel && !m.blurred, len(rows), m.offset)
+}
+
+// scroll returns the offset that keeps cursor within a window of h rows.
+func scroll(cursor, offset, total, h int) int {
+	if cursor < offset {
+		offset = cursor
+	}
+	if cursor >= offset+h {
+		offset = cursor - h + 1
+	}
+	return max(min(offset, total-h), 0)
+}
+
+// box draws a bordered panel with the title in its top border, and a
+// scrollbar on the right border when total lines don't fit.
+func box(title string, lines []string, width, height int, focused bool, total, offset int) string {
+	style := borderStyle
+	if focused {
+		style = focusStyle
+	}
+	inner, h := max(width-2, 0), max(height-2, 0)
+	title = truncate(title, max(inner-1, 0))
+	top := "╭─" + title + strings.Repeat("─", max(inner-1-lipgloss.Width(title), 0)) + "╮"
+	if inner == 0 {
+		top = "╭╮"
+	}
+
+	thumbStart, thumbEnd := 0, -1
+	if total > h && h > 0 {
+		size := max(h*h/total, 1)
+		thumbStart = offset * (h - size) / max(total-h, 1)
+		thumbEnd = thumbStart + size
+	}
+
+	var b strings.Builder
+	b.WriteString(style.Render(top))
+	for i := 0; i < h; i++ {
+		var line string
+		if i < len(lines) {
+			line = lines[i]
 		}
-		return b.String() + m.footer()
+		line += strings.Repeat(" ", max(inner-lipgloss.Width(line), 0))
+		edge := "│"
+		if i >= thumbStart && i < thumbEnd {
+			edge = "┃"
+		}
+		b.WriteString("\n" + style.Render("│") + line + style.Render(edge))
 	}
-	for i := m.offset; i < len(rows) && i < m.offset+listHeight; i++ {
-		b.WriteString(m.renderRow(rows[i], i == m.cursor))
-		b.WriteByte('\n')
-	}
-	for i := len(rows) - m.offset; i < listHeight; i++ {
-		b.WriteByte('\n')
-	}
-	b.WriteString(m.footer())
+	b.WriteString("\n" + style.Render("╰"+strings.Repeat("─", inner)+"╯"))
 	return b.String()
 }
 
-func (m *Model) renderRow(r row, selected bool) string {
+func (m *Model) renderRow(r row, selected bool, w int) string {
 	guide := dimStyle.Render(r.guide)
 	gw := lipgloss.Width(r.guide)
 	arrow := "▸ "
@@ -1026,7 +1220,7 @@ func (m *Model) renderRow(r row, selected bool) string {
 		if arrow == "▾ " {
 			icon = folderOpen
 		}
-		name := truncate(filepath.Base(r.dir)+"/", m.width-gw-4-lipgloss.Width(right))
+		name := truncate(filepath.Base(r.dir)+"/", w-gw-4-lipgloss.Width(right))
 		left = guide + arrow + dirStyle.Render(icon+" "+name)
 	case r.wt < 0:
 		repo := m.repos[r.repo]
@@ -1046,22 +1240,17 @@ func (m *Model) renderRow(r row, selected bool) string {
 		if m.showAll {
 			name = filepath.Base(repo.Path)
 		}
-		left = guide + arrow + truncate(name, m.width-gw-2-lipgloss.Width(right))
+		left = guide + arrow + truncate(name, w-gw-2-lipgloss.Width(right))
 	default:
 		repo := m.repos[r.repo]
 		wt := repo.Worktrees[r.wt]
 		name := tmux.SessionName(repo.Name, wt)
-		if n := m.unread[name]; n > 0 {
-			right += " " + waitingStyle.Render(fmt.Sprintf("✉%d", n))
-		}
-		if p := m.parents[name]; p != "" {
-			right += " " + dimStyle.Render("↳"+p)
-		}
+		right = m.sessionBadges(name, w, true)
 		suffix := ""
 		if wt.Base {
 			suffix = " (base)"
 		}
-		label := truncate(wt.Label(), m.width-gw-2-lipgloss.Width(right)-len(suffix))
+		label := truncate(wt.Label(), w-gw-2-lipgloss.Width(right)-len(suffix))
 		switch {
 		case name == m.current:
 			label = currentStyle.Render(label)
@@ -1071,7 +1260,36 @@ func (m *Model) renderRow(r row, selected bool) string {
 		left = guide + m.glyph(name) + " " + label + dimStyle.Render(suffix)
 	}
 
-	pad := strings.Repeat(" ", max(m.width-lipgloss.Width(left)-lipgloss.Width(right), 0))
+	return fill(left, right, w, selected)
+}
+
+func (m *Model) renderSession(r row, selected bool, w int) string {
+	name := m.sessionNameOf(r)
+	right := m.sessionBadges(name, w, !m.sessions[m.parents[name]])
+	gw := lipgloss.Width(r.guide)
+	label := truncate(name, w-gw-2-lipgloss.Width(right))
+	if name == m.current {
+		label = currentStyle.Render(label)
+	}
+	return fill(dimStyle.Render(r.guide)+m.glyph(name)+" "+label, right, w, selected)
+}
+
+// sessionBadges: unread messages and, with showParent, the session that
+// spawned this one, kept within half of width w so the name stays readable.
+func (m *Model) sessionBadges(name string, w int, showParent bool) string {
+	var s string
+	if n := m.unread[name]; n > 0 {
+		s += " " + waitingStyle.Render(fmt.Sprintf("✉%d", n))
+	}
+	if p := m.parents[name]; p != "" && showParent {
+		s += " " + dimStyle.Render(truncate("↳"+p, max(w/2-lipgloss.Width(s)-1, 2)))
+	}
+	return s
+}
+
+// fill pads left and right apart to width w.
+func fill(left, right string, w int, selected bool) string {
+	pad := strings.Repeat(" ", max(w-lipgloss.Width(left)-lipgloss.Width(right), 0))
 	line := left + pad + right
 	if selected {
 		return selectedStyle.Render(stripANSI(line))
@@ -1082,19 +1300,17 @@ func (m *Model) renderRow(r row, selected bool) string {
 func (m *Model) footer() string {
 	switch m.mode {
 	case newWorktree:
-		return "branch: " + m.input + "█\n" + dimStyle.Render("enter create · esc cancel")
+		return truncate("branch: "+m.input+"█ "+dimStyle.Render("enter create · esc cancel"), m.width)
 	case confirming:
-		return waitingStyle.Render(truncate(m.prompt+" y/N", m.width)) + "\n"
+		return waitingStyle.Render(truncate(m.prompt+" y/N", m.width))
 	case help:
 		return dimStyle.Render("any key to close")
 	case filtering:
-		return "/" + m.filter + "█\n" + dimStyle.Render("enter keep · esc clear")
+		return truncate("/"+m.filter+"█ "+dimStyle.Render("enter keep · esc clear"), m.width)
 	}
-	hint := "⏎ open · s pick · ? keys"
-	if m.filter != "" {
-		hint = "filter: " + m.filter + " (esc)"
-	}
-	return dimStyle.Render(truncate(m.msg, m.width)) + "\n" + dimStyle.Render(truncate(hint, m.width))
+	hint := "? keys"
+	msg := truncate(m.msg, m.width-len(hint)-1)
+	return fill(dimStyle.Render(msg), dimStyle.Render(hint), m.width, false)
 }
 
 func truncate(s string, n int) string {
