@@ -23,6 +23,7 @@ orchard: a Go (bubbletea) tmux sidebar for repos/worktrees with Claude Code stat
 - Status files are keyed `<socket>/<session>` so other tmux servers can't collide.
 - Repo discovery checks for `.git` before applying prune names, and never descends into a repo.
 - Visible repos live in `~/.config/orchard/projects` (plain path list, not TOML, so the UI can rewrite it without touching config comments). Empty = show all.
+- Base = the repo's default branch (`origin/HEAD`, else local `main`/`master`), not the main checkout. `ListWorktrees` puts it first; when no worktree has it, a `Missing` placeholder stands in (enter creates the worktree; the CLI skips it). Use `Repo.Main()` for the main checkout, never `Worktrees[0]`.
 - Two views: picked repos as a flat list, and `a` (all) as a folder tree under the root (`internal/ui/tree.go`). Folder rows have `repo == -1`.
 - `q` detaches the outer client, `Q` kills the outer server; the inner server is never touched. The launcher recreates the outer session if the sidebar pane is gone.
 - Sidebar width: saved to `$XDG_STATE_HOME/orchard/sidebar-width` only on deliberate resizes (`<`/`>`, border drag binding). Never save from resize hooks: unzoom after a terminal resize reports a scaled width. Window/client resize hooks and unzoom call `orchard sidebar-width restore`.

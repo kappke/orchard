@@ -15,6 +15,8 @@ type Worktree struct {
 	Head     string
 	Branch   string
 	Main     bool
+	Base     bool // on the repo's default branch
+	Missing  bool // placeholder for the default branch: no worktree yet
 	Bare     bool
 	Detached bool
 }
@@ -34,6 +36,16 @@ type Repo struct {
 	Name      string
 	Path      string
 	Worktrees []Worktree
+}
+
+// Main is the main checkout, which isn't necessarily Worktrees[0].
+func (r Repo) Main() Worktree {
+	for _, w := range r.Worktrees {
+		if w.Main {
+			return w
+		}
+	}
+	return Worktree{Path: r.Path, Main: true}
 }
 
 // ParseWorktrees parses `git worktree list --porcelain`. The first entry is
@@ -86,7 +98,41 @@ func ListWorktrees(repoPath string) ([]Worktree, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ParseWorktrees(string(out)), nil
+	wts := ParseWorktrees(string(out))
+	return markBase(repoPath, wts, DefaultBranch(repoPath)), nil
+}
+
+// DefaultBranch is the branch origin/HEAD points to, else main or master when
+// one exists locally, else "".
+func DefaultBranch(repoPath string) string {
+	if out, err := exec.Command("git", "-C", repoPath, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").Output(); err == nil {
+		if _, b, ok := strings.Cut(strings.TrimSpace(string(out)), "/"); ok {
+			return b
+		}
+	}
+	for _, b := range []string{"main", "master"} {
+		if exec.Command("git", "-C", repoPath, "show-ref", "--verify", "--quiet", "refs/heads/"+b).Run() == nil {
+			return b
+		}
+	}
+	return ""
+}
+
+// markBase moves the worktree on the default branch first and flags it.
+// When no worktree has that branch, a Missing placeholder stands in for it.
+func markBase(repoPath string, wts []Worktree, defaultBranch string) []Worktree {
+	if defaultBranch == "" {
+		return wts
+	}
+	for i, w := range wts {
+		if w.Branch == defaultBranch {
+			w.Base = true
+			out := append([]Worktree{w}, wts[:i]...)
+			return append(out, wts[i+1:]...)
+		}
+	}
+	base := Worktree{Path: WorktreeDir(repoPath, defaultBranch), Branch: defaultBranch, Base: true, Missing: true}
+	return append([]Worktree{base}, wts...)
 }
 
 // FindRepos walks root for directories containing a `.git` directory. It does

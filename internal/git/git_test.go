@@ -130,3 +130,22 @@ func TestRemoveWorktree(t *testing.T) {
 		t.Fatal("dirty worktree removed without force")
 	}
 }
+
+func TestMarkBase(t *testing.T) {
+	wts := []Worktree{
+		{Path: "/r", Branch: "feat", Main: true},
+		{Path: "/r/a", Branch: "x"},
+		{Path: "/r/master", Branch: "master"},
+	}
+	got := markBase("/r", wts, "master")
+	if got[0].Path != "/r/master" || !got[0].Base || got[0].Missing || got[1].Path != "/r" || got[2].Path != "/r/a" || got[1].Base {
+		t.Fatalf("default branch: %+v", got)
+	}
+	got = markBase("/r", wts, "develop")
+	if len(got) != 4 || got[0].Branch != "develop" || !got[0].Base || !got[0].Missing || got[0].Path != WorktreeDir("/r", "develop") {
+		t.Fatalf("placeholder: %+v", got)
+	}
+	if got := markBase("/r", wts, ""); !reflect.DeepEqual(got, wts) {
+		t.Fatalf("no default: %+v", got)
+	}
+}

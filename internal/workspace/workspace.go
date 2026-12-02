@@ -76,7 +76,7 @@ func Resolve(repos []git.Repo, query string) (git.Repo, error) {
 // WorktreeForBranch returns the repo's worktree that has branch checked out.
 func WorktreeForBranch(repo git.Repo, branch string) (git.Worktree, bool) {
 	for _, wt := range repo.Worktrees {
-		if wt.Branch == branch {
+		if wt.Branch == branch && !wt.Missing {
 			return wt, true
 		}
 	}

@@ -405,9 +405,15 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 		if r, ok := m.selected(); ok && r.isDir() {
 			m.setOpen(r, !m.isOpen(r))
 		} else if ok {
-			wt := max(r.wt, 0)
+			wt := m.repos[r.repo].Main()
+			if r.wt >= 0 {
+				wt = m.repos[r.repo].Worktrees[r.wt]
+			}
 			m.expanded[m.repos[r.repo].Path] = true
-			return m.open(m.repos[r.repo], m.repos[r.repo].Worktrees[wt])
+			if wt.Missing {
+				return m.addWorktree(wt.Branch)
+			}
+			return m.open(m.repos[r.repo], wt)
 		}
 	case "w":
 		if r, ok := m.selected(); ok && !r.isDir() {
@@ -420,6 +426,8 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 			switch {
 			case m.sessions[name]:
 				m.confirm("kill "+name+"?", func() tea.Cmd { return m.kill(name) })
+			case wt.Missing:
+				m.msg = wt.Branch + " has no worktree"
 			case wt.Main:
 				m.msg = "can't delete the main checkout"
 			default:
@@ -1049,11 +1057,18 @@ func (m *Model) renderRow(r row, selected bool) string {
 		if p := m.parents[name]; p != "" {
 			right += " " + dimStyle.Render("↳"+p)
 		}
-		label := truncate(wt.Label(), m.width-gw-2-lipgloss.Width(right))
-		if name == m.current {
-			label = currentStyle.Render(label)
+		suffix := ""
+		if wt.Base {
+			suffix = " (base)"
 		}
-		left = guide + m.glyph(name) + " " + label
+		label := truncate(wt.Label(), m.width-gw-2-lipgloss.Width(right)-len(suffix))
+		switch {
+		case name == m.current:
+			label = currentStyle.Render(label)
+		case wt.Base:
+			label = dimStyle.Render(label)
+		}
+		left = guide + m.glyph(name) + " " + label + dimStyle.Render(suffix)
 	}
 
 	pad := strings.Repeat(" ", max(m.width-lipgloss.Width(left)-lipgloss.Width(right), 0))

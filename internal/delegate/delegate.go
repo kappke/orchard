@@ -73,7 +73,7 @@ func (o *Orchard) Spawn(opts SpawnOpts) error {
 		return err
 	}
 
-	wt := repo.Worktrees[0]
+	wt := repo.Main()
 	if !opts.Here {
 		existing, ok := workspace.WorktreeForBranch(repo, opts.Branch)
 		if ok {
@@ -240,6 +240,9 @@ func (o *Orchard) List(asJSON bool) error {
 	for _, r := range git.Scan(o.Cfg.Root, o.Cfg.Prune) {
 		account, _ := o.Cfg.AccountFor(r.Path)
 		for _, wt := range r.Worktrees {
+			if wt.Missing {
+				continue
+			}
 			name := tmux.SessionName(r.Name, wt)
 			e := Entry{
 				Repo: r.Name, RepoPath: r.Path, Account: account,
