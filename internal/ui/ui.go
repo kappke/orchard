@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -19,7 +20,10 @@ import (
 	"orchard/internal/workspace"
 )
 
-const refreshEvery = 2 * time.Second
+const (
+	refreshEvery   = 2 * time.Second  // sessions and Claude status
+	worktreesEvery = 10 * time.Second // worktree lists of the repos on screen
+)
 
 type mode int
 
@@ -41,9 +45,11 @@ type row struct {
 func (r row) isDir() bool { return r.repo < 0 }
 
 type (
-	reposMsg    []git.Repo
-	tickMsg     struct{}
-	snapshotMsg struct {
+	reposMsg     []git.Repo
+	tickMsg      struct{}
+	worktreeTick struct{}
+	worktreesMsg map[string][]git.Worktree // repo path → worktrees
+	snapshotMsg  struct {
 		sessions map[string]bool
 		states   map[string]status.State
 		current  string
@@ -71,6 +77,7 @@ type Model struct {
 	parents  map[string]string
 	unread   map[string]int
 	scanned  bool
+	unknown  map[string]bool // sessions seen that match no known worktree
 	focus    string          // row key to select after the next scan
 	picked   map[string]bool // repo paths shown in the sidebar; empty = all
 	showAll  bool
@@ -95,6 +102,7 @@ func Run(cfg *config.Config) error {
 		cfg:      cfg,
 		srv:      tmux.Server{Socket: cfg.Socket},
 		expanded: map[string]bool{},
+		unknown:  map[string]bool{},
 		dirOpen:  map[string]bool{},
 		sessions: map[string]bool{},
 		states:   map[string]status.State{},
@@ -105,7 +113,40 @@ func Run(cfg *config.Config) error {
 }
 
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(m.scan(), m.snapshot(), tick())
+	return tea.Batch(m.scan(), m.snapshot(), tick(), worktreeTimer())
+}
+
+func worktreeTimer() tea.Cmd {
+	return tea.Tick(worktreesEvery, func(time.Time) tea.Msg { return worktreeTick{} })
+}
+
+// refreshWorktrees re-lists worktrees without rescanning the filesystem for
+// repos: only the repos on screen, or every repo with all=true.
+func (m *Model) refreshWorktrees(all bool) tea.Cmd {
+	var paths []string
+	for _, r := range m.repos {
+		if all || m.visible(r) {
+			paths = append(paths, r.Path)
+		}
+	}
+	return func() tea.Msg {
+		out := make(worktreesMsg, len(paths))
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		for _, p := range paths {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if wts, err := git.ListWorktrees(p); err == nil && len(wts) > 0 {
+					mu.Lock()
+					out[p] = wts
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+		return out
+	}
 }
 
 func tick() tea.Cmd {
@@ -154,10 +195,37 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 	case tickMsg:
 		return m, tea.Batch(m.snapshot(), tick())
+	case worktreeTick:
+		return m, tea.Batch(m.refreshWorktrees(false), worktreeTimer())
+	case worktreesMsg:
+		key := m.selectedKey()
+		for i, r := range m.repos {
+			if wts, ok := msg[r.Path]; ok {
+				m.repos[i].Worktrees = wts
+			}
+		}
+		// Open repos whose sessions only now match a worktree (just spawned).
+		for _, r := range m.repos {
+			for _, wt := range r.Worktrees {
+				if m.unknown[tmux.SessionName(r.Name, wt)] {
+					m.expanded[r.Path] = true
+					m.openDirsFor(r.Path)
+				}
+			}
+		}
+		m.unknown = m.unknownSessions(m.sessions)
+		m.restore(key)
 	case snapshotMsg:
+		// A session for a worktree we don't know yet (e.g. just spawned):
+		// re-list every repo's worktrees so it can be placed.
+		refresh := m.scanned && m.hasNewUnknown(msg.sessions)
 		m.expandNewSessions(msg.sessions)
 		m.sessions, m.states, m.current = msg.sessions, msg.states, msg.current
 		m.parents, m.unread = msg.parents, msg.unread
+		if refresh {
+			m.unknown = m.unknownSessions(m.sessions)
+			return m, m.refreshWorktrees(true)
+		}
 	case reposMsg:
 		m.setRepos(msg)
 	case doneMsg:
@@ -194,6 +262,33 @@ func (m *Model) setRepos(repos []git.Repo) {
 		key, m.focus = m.focus, ""
 	}
 	m.restore(key)
+}
+
+func (m *Model) unknownSessions(sessions map[string]bool) map[string]bool {
+	known := map[string]bool{}
+	for _, r := range m.repos {
+		for _, wt := range r.Worktrees {
+			known[tmux.SessionName(r.Name, wt)] = true
+		}
+	}
+	unknown := map[string]bool{}
+	for name := range sessions {
+		if !known[name] {
+			unknown[name] = true
+		}
+	}
+	return unknown
+}
+
+// hasNewUnknown reports sessions that match no worktree and weren't seen
+// before, so sessions that never match (like "home") don't refresh forever.
+func (m *Model) hasNewUnknown(sessions map[string]bool) bool {
+	for name := range m.unknownSessions(sessions) {
+		if !m.unknown[name] {
+			return true
+		}
+	}
+	return false
 }
 
 // expandNewSessions opens repos that just gained a session, so new sessions

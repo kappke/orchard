@@ -65,6 +65,7 @@ Clicking a pane with the mouse also moves focus.
 - **Two tmux servers.** The outer server (`tmux -L orchard`) holds two panes: `orchard ui` and `tmux -L work attach`. It has no prefix and no status bar, so every key except `Alt+B` reaches the inner tmux. The inner server loads your normal `~/.config/tmux/tmux.conf` (prefix `C-k`).
 - **Sessions.** The main worktree's session is named `repo`; a linked worktree's is `repo/<dir>`. `.`, `:` and whitespace become `_`. Each new session gets windows `ai` (`claude`), `term` and `code` (`nvim .`), with `CLAUDE_CONFIG_DIR` set for the session.
 - **Worktrees** created with `w` go to `<repo>.worktrees/<branch>` next to the repo (a `/` in the branch name becomes `-`).
+- **Refresh.** Sessions and status refresh every 2s. Worktree lists of the repos on screen refresh every 10s, so ones made in a terminal show up on their own. A session matching no known worktree (a fresh spawn) re-lists every repo right away. New repos still need `r`.
 - **Status.** Claude Code hooks call `orchard hook <state>`. It looks up the tmux session of the pane Claude runs in and writes `$XDG_RUNTIME_DIR/orchard/<socket>%2F<session>.json`. The sidebar polls every 2s.
 
   | hook | state |
