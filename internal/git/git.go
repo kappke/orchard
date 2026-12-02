@@ -178,6 +178,16 @@ func AddWorktree(repoPath, branch string) (string, error) {
 	return dir, nil
 }
 
+// RemoveWorktree deletes a linked worktree. git refuses when it has
+// uncommitted changes or untracked files.
+func RemoveWorktree(repoPath, wtPath string) error {
+	out, err := exec.Command("git", "-C", repoPath, "worktree", "remove", wtPath).CombinedOutput()
+	if err != nil {
+		return &cmdError{strings.TrimSpace(string(out))}
+	}
+	return nil
+}
+
 type cmdError struct{ msg string }
 
 func (e *cmdError) Error() string { return e.msg }

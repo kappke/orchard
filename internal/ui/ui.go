@@ -30,7 +30,7 @@ type mode int
 const (
 	normal mode = iota
 	newWorktree
-	confirmKill
+	confirming
 	filtering
 	help
 )
@@ -88,7 +88,8 @@ type Model struct {
 	mode   mode
 	input  string
 	filter string
-	target string // session pending kill
+	prompt string         // question shown while confirming
+	onYes  func() tea.Cmd // action run when the answer is y
 	msg    string
 }
 
@@ -182,11 +183,19 @@ func (m *Model) snapshot() tea.Cmd {
 }
 
 func innerClient() string {
-	_, others := tmux.OuterPaneTTYs()
-	for _, tty := range others {
+	for _, tty := range innerClients() {
 		return tty
 	}
 	return ""
+}
+
+func innerClients() []string {
+	_, others := tmux.OuterPaneTTYs()
+	var ttys []string
+	for _, tty := range others {
+		ttys = append(ttys, tty)
+	}
+	return ttys
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -231,7 +240,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case doneMsg:
 		m.msg = msg.msg
 		if msg.err != nil {
-			m.msg = "error: " + msg.err.Error()
+			first, _, _ := strings.Cut(msg.err.Error(), "\n")
+			m.msg = "error: " + strings.TrimPrefix(first, "fatal: ")
 		}
 		cmds := []tea.Cmd{m.snapshot()}
 		if msg.rescan {
@@ -325,12 +335,12 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 	case help:
 		m.mode = normal
 		return nil
-	case confirmKill:
+	case confirming:
 		m.mode = normal
-		if k.String() == "y" {
-			return m.kill(m.target)
-		}
 		m.msg = ""
+		if k.String() == "y" {
+			return m.onYes()
+		}
 		return nil
 	}
 
@@ -405,11 +415,19 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 		}
 	case "x":
 		if r, ok := m.selected(); ok && r.wt >= 0 {
-			name := tmux.SessionName(m.repos[r.repo].Name, m.repos[r.repo].Worktrees[r.wt])
-			if m.sessions[name] {
-				m.mode, m.target = confirmKill, name
+			repo, wt := m.repos[r.repo], m.repos[r.repo].Worktrees[r.wt]
+			name := tmux.SessionName(repo.Name, wt)
+			switch {
+			case m.sessions[name]:
+				m.confirm("kill "+name+"?", func() tea.Cmd { return m.kill(name) })
+			case wt.Main:
+				m.msg = "can't delete the main checkout"
+			default:
+				m.confirm("delete worktree "+wt.Label()+"?", func() tea.Cmd { return m.deleteWorktree(repo, wt) })
 			}
 		}
+	case "alt+up", "alt+down":
+		return m.cycle(k.String() == "alt+down")
 	case "r":
 		m.msg = "scanning…"
 		return tea.Batch(m.scan(), m.snapshot())
@@ -480,6 +498,100 @@ func (m *Model) addWorktree(branch string) tea.Cmd {
 			return d
 		}
 		return msg
+	}
+}
+
+func (m *Model) confirm(prompt string, onYes func() tea.Cmd) {
+	m.mode, m.prompt, m.onYes = confirming, prompt, onYes
+}
+
+// deleteWorktree runs `git worktree remove`, which refuses when the worktree
+// has changes; the branch is kept.
+func (m *Model) deleteWorktree(repo git.Repo, wt git.Worktree) tea.Cmd {
+	key := status.Key(m.cfg.Socket, tmux.SessionName(repo.Name, wt))
+	return func() tea.Msg {
+		if err := git.RemoveWorktree(repo.Path, wt.Path); err != nil {
+			return doneMsg{err: err}
+		}
+		inbox.Forget(key)
+		return doneMsg{msg: "deleted worktree " + wt.Label() + " (branch kept)", rescan: true}
+	}
+}
+
+// sessionOrder lists running sessions in sidebar order, including those
+// inside collapsed repos and folders.
+func (m *Model) sessionOrder() []row {
+	var order []row
+	seen := map[int]bool{}
+	for _, r := range m.allRows() {
+		if r.isDir() || r.wt >= 0 || seen[r.repo] {
+			continue
+		}
+		seen[r.repo] = true
+		repo := m.repos[r.repo]
+		for j, wt := range repo.Worktrees {
+			if m.sessions[tmux.SessionName(repo.Name, wt)] {
+				order = append(order, row{repo: r.repo, wt: j})
+			}
+		}
+	}
+	return order
+}
+
+// allRows is rows() with every folder open, for ordering.
+func (m *Model) allRows() []row {
+	saved := m.dirOpen
+	m.dirOpen = map[string]bool{}
+	for _, r := range m.repos {
+		for d := relDir(m.cfg.Root, r.Path); d != ""; d = parentDir(d) {
+			m.dirOpen[d] = true
+		}
+	}
+	rows := m.rows()
+	m.dirOpen = saved
+	return rows
+}
+
+// cycle switches the work pane to the next (or previous) running session
+// without moving focus, and follows it with the cursor.
+func (m *Model) cycle(forward bool) tea.Cmd {
+	order := m.sessionOrder()
+	if len(order) == 0 {
+		return nil
+	}
+	i := -1
+	for j, r := range order {
+		if tmux.SessionName(m.repos[r.repo].Name, m.repos[r.repo].Worktrees[r.wt]) == m.current {
+			i = j
+		}
+	}
+	switch {
+	case i < 0 && forward:
+		i = 0
+	case i < 0:
+		i = len(order) - 1
+	case forward:
+		i = (i + 1) % len(order)
+	default:
+		i = (i - 1 + len(order)) % len(order)
+	}
+	target := order[i]
+	repo := m.repos[target.repo]
+	name := tmux.SessionName(repo.Name, repo.Worktrees[target.wt])
+	m.current = name
+	m.expanded[repo.Path] = true
+	m.openDirsFor(repo.Path)
+	m.restore(m.rowKey(target))
+
+	srv := m.srv
+	return func() tea.Msg {
+		for _, tty := range innerClients() {
+			if err := srv.Switch(tty, name); err != nil {
+				return doneMsg{err: err}
+			}
+			return doneMsg{msg: "→ " + name}
+		}
+		return doneMsg{msg: "no work pane"}
 	}
 }
 
@@ -812,7 +924,9 @@ const helpText = `enter  open session
 j / k  move
 h / l  collapse / expand
 w      new worktree
-x      kill session
+x      kill session, or delete
+       a worktree with no session
+Alt+↑↓ previous / next session
 s      pick / unpick repo
        (on a folder: all in it)
 a      show all (tree) / picked
@@ -954,8 +1068,8 @@ func (m *Model) footer() string {
 	switch m.mode {
 	case newWorktree:
 		return "branch: " + m.input + "█\n" + dimStyle.Render("enter create · esc cancel")
-	case confirmKill:
-		return truncate("kill "+m.target+"? y/N", m.width) + "\n"
+	case confirming:
+		return waitingStyle.Render(truncate(m.prompt+" y/N", m.width)) + "\n"
 	case help:
 		return dimStyle.Render("any key to close")
 	case filtering:
