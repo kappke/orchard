@@ -395,6 +395,23 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 		m.panel = reposPanel
 	case "3", "4":
 		return focusPane("rightbar", k.String())
+	case "tab":
+		if m.panel == sessionsPanel {
+			m.panel = reposPanel
+		} else {
+			return focusPane("work")
+		}
+	case "shift+tab":
+		if m.panel == reposPanel {
+			m.panel = sessionsPanel
+		} else {
+			return func() tea.Msg {
+				if !tmux.FocusRole("rightbar", "4") {
+					tmux.FocusRole("work")
+				}
+				return nil
+			}
+		}
 	case "q", "ctrl+c":
 		return quit(false)
 	case "Q":
@@ -437,8 +454,6 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 		if r, ok := m.selected(); ok {
 			m.collapseOrUp(r)
 		}
-	case "tab", "shift+tab":
-		return cyclePane(k.String() == "tab")
 	case " ":
 		if r, ok := m.selected(); ok && r.wt < 0 {
 			m.setOpen(r, !m.isOpen(r))
@@ -836,21 +851,9 @@ func (m *Model) visible(r git.Repo) bool {
 
 // focusPane moves tmux focus to the outer pane with role, passing key on so
 // it focuses the matching panel there.
-func focusPane(role, key string) tea.Cmd {
+func focusPane(role string, keys ...string) tea.Cmd {
 	return func() tea.Msg {
-		tmux.FocusRole(role, key)
-		return nil
-	}
-}
-
-// cyclePane focuses the next (or previous) outer pane, like Alt+Tab.
-func cyclePane(forward bool) tea.Cmd {
-	target := ":.+"
-	if !forward {
-		target = ":.-"
-	}
-	return func() tea.Msg {
-		tmux.Current("select-pane", "-t", target)
+		tmux.FocusRole(role, keys...)
 		return nil
 	}
 }
@@ -1162,8 +1165,7 @@ a      show all (tree) / picked
 r      rescan
 q      detach (keeps running)
 Q      quit orchard
-tab    next pane (shift: previous)
-Alt+Tab  same, from any pane
+tab    next panel: 1 → 2 → session → 3 → 4 (shift: back)
 Alt+B  focus / hide sidebar
 Alt+S  same as Alt+B
 

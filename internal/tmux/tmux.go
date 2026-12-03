@@ -163,17 +163,19 @@ func WorkPanes() map[string]string {
 	return panes
 }
 
-// FocusRole selects the outer pane with role and types keys into it.
-func FocusRole(role string, keys ...string) {
+// FocusRole selects the outer pane with role and types keys into it. It
+// reports false when no pane has that role.
+func FocusRole(role string, keys ...string) bool {
 	for _, p := range outerPanes() {
 		if p.role == role {
 			SelectOuterPane(p.id)
 			if len(keys) > 0 {
 				_ = exec.Command("tmux", append([]string{"send-keys", "-t", p.id}, keys...)...).Run()
 			}
-			return
+			return true
 		}
 	}
+	return false
 }
 
 func SelectOuterPane(id string) {

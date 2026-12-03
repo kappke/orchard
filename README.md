@@ -49,7 +49,7 @@ orchard                      # from a plain terminal (not inside tmux)
 | `<` / `>` | make the sidebar narrower / wider (or drag the border with the mouse) |
 | **`Alt+↑`** / **`Alt+↓`** | switch to the previous / next running session, in sidebar order. Works from the session pane too, and doesn't move focus |
 | **`Alt+B`** / **`Alt+S`** | in a session: focus the sidebar · in the sidebar: hide it · hidden: show and focus it |
-| **`Alt+Tab`** / **`Alt+Shift+Tab`** | next / previous pane: sidebar → work → right pane (`Tab` alone does the same in the side panes) |
+| **`Tab`** / **`Shift+Tab`** | next / previous panel from any pane: `[1]` → `[2]` → session → `[3]` → `[4]`. Apps in sessions never receive Tab |
 
 ## Picking projects
 
@@ -131,7 +131,7 @@ When Claude finishes, the routine's session closes by itself and its output is s
 
 To change the outer layout or keys without rebuilding, copy `internal/launch/outer.tmux.conf` to `~/.config/orchard/outer.tmux.conf`. It's used for new outer sessions (`tmux -L orchard kill-server` to restart).
 
-## Terminal setup for Alt+B / Alt+S / Alt+Tab
+## Terminal setup for Alt+B / Alt+S
 
 The terminal must send `ESC b` / `ESC s` for these shortcuts. Both keys are taken by the outer tmux, so apps inside sessions never receive them.
 
@@ -141,8 +141,8 @@ The terminal must send `ESC b` / `ESC s` for these shortcuts. Both keys are take
 - iTerm2: Settings → Profiles → Keys → Left Option key → `Esc+`
 
 **Linux:** Alt+B works as is. To use Super+B instead, have the terminal translate it:
-- Ghostty: `keybind = super+b=text:\x1bb` (and `super+s=text:\x1bs`, `super+tab=text:\x1b\t`)
-- Kitty: `map super+b send_text all \x1bb` (and `map super+s send_text all \x1bs`, `map super+tab send_text all \x1b\t`)
+- Ghostty: `keybind = super+b=text:\x1bb` (and `super+s=text:\x1bs`)
+- Kitty: `map super+b send_text all \x1bb` (and `map super+s send_text all \x1bs`)
 
 > The desktop environment and window manager see Super shortcuts before the terminal does. If Hyprland, GNOME, KDE, etc. bind Super+B, the terminal never receives it. Unbind it there or choose another key.
 
