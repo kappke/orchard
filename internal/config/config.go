@@ -27,10 +27,22 @@ type Config struct {
 	Editor         string             `toml:"editor"`
 	Socket         string             `toml:"socket"`
 	SidebarWidth   int                `toml:"sidebar_width"`
+	RightbarWidth  int                `toml:"rightbar_width"`
 	Prune          []string           `toml:"prune"`
 	Windows        []Window           `toml:"windows"`
 	DefaultAccount string             `toml:"default_account"`
 	Accounts       map[string]Account `toml:"accounts"`
+	Setup          []Setup            `toml:"setup"`
+}
+
+// Setup prepares new worktrees of matching repos: Copy and Link take paths
+// relative to the repo (globs allowed) and source them from the main
+// checkout; Run is a shell command run in the new worktree afterwards.
+type Setup struct {
+	Repos []string `toml:"repos"`
+	Copy  []string `toml:"copy"`
+	Link  []string `toml:"link"`
+	Run   string   `toml:"run"`
 }
 
 var defaultPrune = []string{
@@ -47,6 +59,16 @@ func Path() string {
 		dir = filepath.Join(home(), ".config")
 	}
 	return filepath.Join(dir, "orchard", "config.toml")
+}
+
+// StateDir is where orchard keeps state that outlives a run:
+// $XDG_STATE_HOME/orchard, default ~/.local/state/orchard.
+func StateDir() string {
+	dir := os.Getenv("XDG_STATE_HOME")
+	if dir == "" {
+		dir = filepath.Join(home(), ".local", "state")
+	}
+	return filepath.Join(dir, "orchard")
 }
 
 func Load() (*Config, error) {
@@ -77,6 +99,9 @@ func (c *Config) applyDefaults(noFile bool) {
 	}
 	if c.SidebarWidth == 0 {
 		c.SidebarWidth = 30
+	}
+	if c.RightbarWidth == 0 {
+		c.RightbarWidth = 40
 	}
 	if c.Prune == nil {
 		c.Prune = defaultPrune
@@ -115,6 +140,26 @@ func (c *Config) applyDefaults(noFile bool) {
 		}
 		c.Accounts[name] = a
 	}
+	for _, s := range c.Setup {
+		for i, r := range s.Repos {
+			s.Repos[i] = Expand(r)
+		}
+	}
+}
+
+// SetupsFor returns the [[setup]] blocks whose repos globs match repoPath,
+// in file order.
+func (c *Config) SetupsFor(repoPath string) []Setup {
+	var out []Setup
+	for _, s := range c.Setup {
+		for _, pattern := range s.Repos {
+			if GlobMatch(pattern, repoPath) {
+				out = append(out, s)
+				break
+			}
+		}
+	}
+	return out
 }
 
 func (c *Config) AccountNames() []string {

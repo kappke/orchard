@@ -102,6 +102,12 @@ func ListWorktrees(repoPath string) ([]Worktree, error) {
 	return markBase(repoPath, wts, DefaultBranch(repoPath)), nil
 }
 
+// CurrentBranch is the branch checked out in dir, or "" when detached.
+func CurrentBranch(dir string) string {
+	out, _ := exec.Command("git", "-C", dir, "branch", "--show-current").Output()
+	return strings.TrimSpace(string(out))
+}
+
 // DefaultBranch is the branch origin/HEAD points to, else main or master when
 // one exists locally, else "".
 func DefaultBranch(repoPath string) string {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"orchard/internal/config"
+	"orchard/internal/tmux"
 )
 
 // The sidebar width survives terminal resizes and restarts. It is saved only
@@ -17,12 +18,7 @@ import (
 // `orchard sidebar-width restore` runs after window/client resizes.
 
 func widthFile() string {
-	dir := os.Getenv("XDG_STATE_HOME")
-	if dir == "" {
-		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, ".local", "state")
-	}
-	return filepath.Join(dir, "orchard", "sidebar-width")
+	return filepath.Join(config.StateDir(), "sidebar-width")
 }
 
 // SidebarWidth is the last width the user chose, or the configured default.
@@ -61,10 +57,21 @@ func SaveWidth() error {
 func RestoreWidth(cfg *config.Config) error {
 	width, zoomed, ok := sidebarPane()
 	want := SidebarWidth(cfg)
-	if !ok || zoomed || width == want {
+	// resize-pane would unzoom.
+	if !ok || zoomed {
 		return nil
 	}
-	// resize-pane would unzoom, hence the zoomed check above.
+	if out, err := exec.Command("tmux", "list-panes", "-t", OuterSession+":0", "-F",
+		"#{pane_id}\t#{pane_width}\t#{"+tmux.RoleOption+"}").Output(); err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			if f := strings.Split(line, "\t"); len(f) == 3 && f[2] == "rightbar" && f[1] != strconv.Itoa(cfg.RightbarWidth) {
+				_ = exec.Command("tmux", "resize-pane", "-t", f[0], "-x", strconv.Itoa(cfg.RightbarWidth)).Run()
+			}
+		}
+	}
+	if width == want {
+		return nil
+	}
 	return exec.Command("tmux", "resize-pane", "-t", OuterSession+":0.0", "-x", strconv.Itoa(want)).Run()
 }
 

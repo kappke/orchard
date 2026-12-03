@@ -32,3 +32,26 @@ func TestNestSessionsCycle(t *testing.T) {
 		t.Fatalf("got %d rows, want 2", len(got))
 	}
 }
+
+func TestSessionTree(t *testing.T) {
+	sessions := map[string]bool{"a": true, "b": true, "c": true, "x": true, "y": true}
+	parents := map[string]string{"b": "a", "c": "b", "y": "x"}
+	tree, guides := sessionTree("c", sessions, parents)
+	if got := strings.Join(tree, ","); got != "a,b,c" {
+		t.Fatalf("tree = %s, want a,b,c", got)
+	}
+	if guides["c"] != "    └── " {
+		t.Fatalf("guide of c = %q", guides["c"])
+	}
+	if tree, _ := sessionTree("gone", sessions, parents); tree != nil {
+		t.Fatalf("tree for a dead session = %v", tree)
+	}
+}
+
+func TestContinuation(t *testing.T) {
+	for guide, want := range map[string]string{"": "", "├── ": "│   ", "│   └── ": "│       "} {
+		if got := continuation(guide); got != want {
+			t.Errorf("continuation(%q) = %q, want %q", guide, got, want)
+		}
+	}
+}

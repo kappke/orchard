@@ -50,3 +50,20 @@ func TestParseProjects(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestSetupsFor(t *testing.T) {
+	c := &Config{Setup: []Setup{
+		{Repos: []string{"/p/work/**"}, Run: "a"},
+		{Repos: []string{"/p/other", "/p/work/api"}, Run: "b"},
+	}}
+	var runs []string
+	for _, s := range c.SetupsFor("/p/work/api") {
+		runs = append(runs, s.Run)
+	}
+	if strings.Join(runs, ",") != "a,b" {
+		t.Fatalf("got %v, want a,b", runs)
+	}
+	if got := c.SetupsFor("/p/home"); len(got) != 0 {
+		t.Fatalf("unexpected match: %v", got)
+	}
+}

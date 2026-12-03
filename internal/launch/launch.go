@@ -45,7 +45,8 @@ func Run(cfg *config.Config) error {
 		return fmt.Errorf("already inside tmux; run orchard from a plain terminal")
 	}
 	outer := tmux.Server{Socket: OuterSocket}
-	if outer.Sessions()[OuterSession] && !intact(outer) {
+	roles := paneRoles(outer)
+	if outer.Sessions()[OuterSession] && !(roles["sidebar"] != "" && roles["work"] != "") {
 		_ = outer.Run("kill-session", "-t", "="+OuterSession)
 	}
 	if !outer.Sessions()[OuterSession] {
@@ -57,6 +58,9 @@ func Run(cfg *config.Config) error {
 		_ = outer.Run("source-file", conf)
 		if exe, err := os.Executable(); err == nil {
 			_ = setHooks(outer.Run, exe)
+			if roles["rightbar"] == "" {
+				_ = addRightbar(cfg, outer, exe, roles["work"])
+			}
 		}
 	}
 	bin, err := exec.LookPath("tmux")
@@ -66,11 +70,26 @@ func Run(cfg *config.Config) error {
 	return syscall.Exec(bin, []string{"tmux", "-L", OuterSocket, "attach", "-t", "=" + OuterSession}, os.Environ())
 }
 
-// intact reports whether the outer session still has both panes; the sidebar
-// pane disappears if `orchard ui` exits.
-func intact(outer tmux.Server) bool {
-	out, err := outer.Output("list-panes", "-t", "="+OuterSession+":0")
-	return err == nil && strings.Count(out, "\n") == 1
+// paneRoles maps each role (see tmux.RoleOption) to its pane id. A pane
+// disappears when its program exits, so a missing role means a broken layout.
+func paneRoles(outer tmux.Server) map[string]string {
+	out, _ := outer.Output("list-panes", "-t", "="+OuterSession+":0", "-F", "#{pane_id}\t#{"+tmux.RoleOption+"}")
+	roles := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if id, role, ok := strings.Cut(line, "\t"); ok && role != "" {
+			roles[role] = id
+		}
+	}
+	return roles
+}
+
+func addRightbar(cfg *config.Config, outer tmux.Server, exe, workPane string) error {
+	id, err := outer.Output("split-window", "-h", "-d", "-P", "-F", "#{pane_id}", "-t", workPane,
+		"-l", strconv.Itoa(cfg.RightbarWidth), "'"+exe+"' rightbar")
+	if err != nil {
+		return err
+	}
+	return outer.Run("set-option", "-p", "-t", strings.TrimSpace(id), tmux.RoleOption, "rightbar")
 }
 
 func create(cfg *config.Config, outer tmux.Server) error {
@@ -101,6 +120,8 @@ func create(cfg *config.Config, outer tmux.Server) error {
 	steps := [][]string{
 		{"-f", conf, "new-session", "-d", "-s", OuterSession, "-n", "orchard", sidebar},
 		{"split-window", "-h", "-t", OuterSession + ":0.0", work},
+		{"set-option", "-p", "-t", OuterSession + ":0.0", tmux.RoleOption, "sidebar"},
+		{"set-option", "-p", "-t", OuterSession + ":0.1", tmux.RoleOption, "work"},
 		{"resize-pane", "-t", OuterSession + ":0.0", "-x", width},
 		{"set", "-g", "remain-on-exit", "off"},
 		{"select-pane", "-t", OuterSession + ":0.0"},
@@ -109,6 +130,9 @@ func create(cfg *config.Config, outer tmux.Server) error {
 		if err := outer.Run(args...); err != nil {
 			return fmt.Errorf("tmux %v: %w", args, err)
 		}
+	}
+	if err := addRightbar(cfg, outer, exe, OuterSession+":0.1"); err != nil {
+		return err
 	}
 	return setHooks(outer.Run, exe)
 }

@@ -50,6 +50,7 @@ orchard                      # from a plain terminal (not inside tmux)
 | `<` / `>` | make the sidebar narrower / wider (or drag the border with the mouse) |
 | **`Alt+↑`** / **`Alt+↓`** | switch to the previous / next running session, in sidebar order. Works from the session pane too, and doesn't move focus |
 | **`Alt+B`** / **`Alt+S`** | in a session: focus the sidebar · in the sidebar: hide it · hidden: show and focus it |
+| **`Alt+Tab`** / **`Alt+Shift+Tab`** | next / previous pane: sidebar → work → right pane (`Tab` alone does the same in the side panes) |
 
 ## Picking projects
 
@@ -63,9 +64,9 @@ Clicking a pane with the mouse also moves focus.
 
 ## How it works
 
-- **Two tmux servers.** The outer server (`tmux -L orchard`) holds two panes: `orchard ui` and `tmux -L work attach`. It has no prefix and no status bar, so every key except `Alt+B` reaches the inner tmux. The inner server loads your normal `~/.config/tmux/tmux.conf` (prefix `C-k`).
+- **Two tmux servers.** The outer server (`tmux -L orchard`) holds three panes: `orchard ui`, `tmux -L work attach` and `orchard rightbar` (open PRs of the current session's tree via `gh`, and the ports each session's processes listen on). It has no prefix and no status bar, so every key except `Alt+B` reaches the inner tmux. The inner server loads your normal `~/.config/tmux/tmux.conf` (prefix `C-k`).
 - **Sessions.** The main worktree's session is named `repo`; a linked worktree's is `repo/<dir>`. `.`, `:` and whitespace become `_`. Each new session gets windows `ai` (`claude`), `term` and `code` (`nvim .`), with `CLAUDE_CONFIG_DIR` set for the session.
-- **Worktrees** created with `w` go to `<repo>.worktrees/<branch>` next to the repo (a `/` in the branch name becomes `-`).
+- **Worktrees** created with `w` go to `<repo>.worktrees/<branch>` next to the repo (a `/` in the branch name becomes `-`). `[[setup]]` blocks in the config prepare them: copy files like `.env` from the main checkout, symlink paths, and run a command such as `bun install --frozen-lockfile` (see `config.example.toml`). A failing step is shown, but the session still opens.
 - **Refresh.** Sessions and status refresh every 2s. Worktree lists of the repos on screen refresh every 10s, so ones made in a terminal show up on their own. A session matching no known worktree (a fresh spawn) re-lists every repo right away. New repos still need `r`.
 - **Status.** Claude Code hooks call `orchard hook <state>`. It looks up the tmux session of the pane Claude runs in and writes `$XDG_RUNTIME_DIR/orchard/<socket>%2F<session>.json`. The sidebar polls every 2s.
 
@@ -109,7 +110,7 @@ orchard report "done: renamed, redirect added"        # from a spawned session, 
 
 To change the outer layout or keys without rebuilding, copy `internal/launch/outer.tmux.conf` to `~/.config/orchard/outer.tmux.conf`. It's used for new outer sessions (`tmux -L orchard kill-server` to restart).
 
-## Terminal setup for Alt+B / Alt+S
+## Terminal setup for Alt+B / Alt+S / Alt+Tab
 
 The terminal must send `ESC b` / `ESC s` for these shortcuts. Both keys are taken by the outer tmux, so apps inside sessions never receive them.
 
@@ -119,8 +120,8 @@ The terminal must send `ESC b` / `ESC s` for these shortcuts. Both keys are take
 - iTerm2: Settings → Profiles → Keys → Left Option key → `Esc+`
 
 **Linux:** Alt+B works as is. To use Super+B instead, have the terminal translate it:
-- Ghostty: `keybind = super+b=text:\x1bb` (and `super+s=text:\x1bs`)
-- Kitty: `map super+b send_text all \x1bb` (and `map super+s send_text all \x1bs`)
+- Ghostty: `keybind = super+b=text:\x1bb` (and `super+s=text:\x1bs`, `super+tab=text:\x1b\t`)
+- Kitty: `map super+b send_text all \x1bb` (and `map super+s send_text all \x1bs`, `map super+tab send_text all \x1b\t`)
 
 > The desktop environment and window manager see Super shortcuts before the terminal does. If Hyprland, GNOME, KDE, etc. bind Super+B, the terminal never receives it. Unbind it there or choose another key.
 

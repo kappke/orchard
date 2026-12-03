@@ -79,9 +79,12 @@ func (o *Orchard) Spawn(opts SpawnOpts) error {
 		if ok {
 			wt = existing
 		} else {
-			path, err := git.AddWorktree(repo.Path, opts.Branch)
-			if err != nil {
+			path, err := workspace.AddWorktree(o.Cfg, repo, opts.Branch)
+			if path == "" {
 				return fmt.Errorf("creating worktree: %w", err)
+			}
+			if err != nil {
+				fmt.Fprintf(o.Out, "warning: %v\n", err)
 			}
 			wt = git.Worktree{Path: path, Branch: opts.Branch}
 		}

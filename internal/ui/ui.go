@@ -171,24 +171,29 @@ func (m *Model) scan() tea.Cmd {
 func (m *Model) snapshot() tea.Cmd {
 	srv := m.srv
 	return func() tea.Msg {
-		snap := snapshotMsg{
-			sessions: srv.Sessions(), states: status.ReadAll(),
-			parents: map[string]string{}, unread: map[string]int{},
-		}
-		for name := range snap.sessions {
-			key := status.Key(srv.Socket, name)
-			if meta, ok := inbox.LoadMeta(key); ok && meta.Parent != "" {
-				_, snap.parents[name], _ = strings.Cut(meta.Parent, "/")
-			}
-			if n := inbox.Count(key); n > 0 {
-				snap.unread[name] = n
-			}
-		}
+		snap := snapshotMsg{sessions: srv.Sessions(), states: status.ReadAll()}
+		snap.parents, snap.unread = loadInbox(srv, snap.sessions)
 		if tty := innerClient(); tty != "" {
 			snap.current = srv.ClientSession(tty)
 		}
 		return snap
 	}
+}
+
+// loadInbox returns, for running sessions, the session that spawned each
+// one and the number of queued messages.
+func loadInbox(srv tmux.Server, sessions map[string]bool) (parents map[string]string, unread map[string]int) {
+	parents, unread = map[string]string{}, map[string]int{}
+	for name := range sessions {
+		key := status.Key(srv.Socket, name)
+		if meta, ok := inbox.LoadMeta(key); ok && meta.Parent != "" {
+			_, parents[name], _ = strings.Cut(meta.Parent, "/")
+		}
+		if n := inbox.Count(key); n > 0 {
+			unread[name] = n
+		}
+	}
+	return parents, unread
 }
 
 func innerClient() string {
@@ -199,9 +204,8 @@ func innerClient() string {
 }
 
 func innerClients() []string {
-	_, others := tmux.OuterPaneTTYs()
 	var ttys []string
-	for _, tty := range others {
+	for _, tty := range tmux.WorkPanes() {
 		ttys = append(ttys, tty)
 	}
 	return ttys
@@ -378,6 +382,8 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 		m.panel = sessionsPanel
 	case "2":
 		m.panel = reposPanel
+	case "3", "4":
+		return focusPane("rightbar", k.String())
 	case "q", "ctrl+c":
 		return quit(false)
 	case "Q":
@@ -420,7 +426,9 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 		if r, ok := m.selected(); ok {
 			m.collapseOrUp(r)
 		}
-	case " ", "tab":
+	case "tab", "shift+tab":
+		return cyclePane(k.String() == "tab")
+	case " ":
 		if r, ok := m.selected(); ok && r.wt < 0 {
 			m.setOpen(r, !m.isOpen(r))
 		}
@@ -493,7 +501,7 @@ func (m *Model) sessionKey(k tea.KeyMsg) (tea.Cmd, bool) {
 			name := tmux.SessionName(m.repos[r.repo].Name, m.repos[r.repo].Worktrees[r.wt])
 			m.confirm("kill "+name+"?", func() tea.Cmd { return m.kill(name) })
 		}
-	case "q", "ctrl+c", "Q", "?", "<", ">", "alt+up", "alt+down", "r", "1", "2":
+	case "q", "ctrl+c", "Q", "?", "<", ">", "alt+up", "alt+down", "r", "1", "2", "3", "4", "tab", "shift+tab":
 		return nil, false
 	}
 	m.sessCursor = min(max(m.sessCursor, 0), max(len(order)-1, 0))
@@ -531,8 +539,7 @@ func (m *Model) open(repo git.Repo, wt git.Worktree) tea.Cmd {
 		if err != nil {
 			return doneMsg{err: err}
 		}
-		_, others := tmux.OuterPaneTTYs()
-		for id, tty := range others {
+		for id, tty := range tmux.WorkPanes() {
 			if err := srv.Switch(tty, name); err != nil {
 				return doneMsg{err: err}
 			}
@@ -550,19 +557,26 @@ func (m *Model) addWorktree(branch string) tea.Cmd {
 	}
 	repo := m.repos[r.repo]
 	m.msg = "adding " + branch + "…"
+	if len(m.cfg.SetupsFor(repo.Path)) > 0 {
+		m.msg = "adding " + branch + " and running setup…"
+	}
+	cfg := m.cfg
 	m.expanded[repo.Path] = true
 	m.focus = git.WorktreeDir(repo.Path, branch) + "\x00wt"
 	open := func(path string) tea.Cmd {
 		return m.open(repo, git.Worktree{Path: path, Branch: branch})
 	}
 	return func() tea.Msg {
-		path, err := git.AddWorktree(repo.Path, branch)
-		if err != nil {
-			return doneMsg{err: err}
+		path, setupErr := workspace.AddWorktree(cfg, repo, branch)
+		if path == "" {
+			return doneMsg{err: setupErr}
 		}
 		msg := open(path)()
 		if d, ok := msg.(doneMsg); ok {
 			d.rescan = true
+			if d.err == nil {
+				d.err = setupErr
+			}
 			return d
 		}
 		return msg
@@ -747,6 +761,27 @@ func (m *Model) togglePicked(repo git.Repo) tea.Cmd {
 // spawned by agents in unpicked repos still show up.
 func (m *Model) visible(r git.Repo) bool {
 	return m.showAll || len(m.picked) == 0 || m.picked[r.Path] || m.repoHasSession(r)
+}
+
+// focusPane moves tmux focus to the outer pane with role, passing key on so
+// it focuses the matching panel there.
+func focusPane(role, key string) tea.Cmd {
+	return func() tea.Msg {
+		tmux.FocusRole(role, key)
+		return nil
+	}
+}
+
+// cyclePane focuses the next (or previous) outer pane, like Alt+Tab.
+func cyclePane(forward bool) tea.Cmd {
+	target := ":.+"
+	if !forward {
+		target = ":.-"
+	}
+	return func() tea.Msg {
+		tmux.Current("select-pane", "-t", target)
+		return nil
+	}
 }
 
 // quit detaches from the outer orchard tmux (sessions keep running), or with
@@ -1039,6 +1074,7 @@ const (
 )
 
 const helpText = `1 / 2  sessions / repos panel
+3 / 4  PRs / ports (right pane)
 enter  open session
 j / k  move
 h / l  collapse / expand
@@ -1054,6 +1090,8 @@ a      show all (tree) / picked
 r      rescan
 q      detach (keeps running)
 Q      quit orchard
+tab    next pane (shift: previous)
+Alt+Tab  same, from any pane
 Alt+B  focus / hide sidebar
 Alt+S  same as Alt+B
 

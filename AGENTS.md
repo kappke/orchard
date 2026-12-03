@@ -11,21 +11,25 @@ orchard: a Go (bubbletea) tmux sidebar for repos/worktrees with Claude Code stat
 - `internal/hooks` — `orchard install`: hooks and allow rules in each `CLAUDE_CONFIG_DIR/settings.json` (recognizes its own hooks by `orchard hook <event>`), plus the embedded `skill/SKILL.md` (orchard-delegate). Edit the skill there and re-run `orchard install`.
 - `internal/launch` — creates the outer `-L orchard` session; `outer.tmux.conf` is embedded.
 - `internal/ui` — the sidebar model.
-- `internal/workspace` — repo lookup and `Ensure` (create the session for a worktree); shared by the UI and the CLI.
+- `internal/workspace` — repo lookup, `Ensure` (create the session for a worktree) and `AddWorktree` (git worktree + `[[setup]]` copy/link/run from the main checkout); shared by the UI and the CLI. Always create worktrees through `workspace.AddWorktree`, not `git.AddWorktree`, so setup applies.
 - `internal/delegate` — agent CLI (`list`, `spawn`, `send`, `report`) and `Hook`, the Claude Code hook handler.
 - `internal/inbox` — queued messages and spawn metadata (parent session), keyed like status files.
 - `internal/notify` — desktop notifications (notify-send, else busctl).
+- `internal/github` — open PRs via the `gh` CLI, check rollup summary.
+- `internal/ports` — listening TCP ports with owning process, from `/proc` (Linux only).
 
 ## Decisions
 
-- Nested tmux: outer `-L orchard` (sidebar pane 0, inner client pane 1), inner `-L <socket>` (default `work`). The sidebar finds the inner client by the tty of its sibling outer pane.
+- Nested tmux: outer `-L orchard` (sidebar pane 0, inner client pane 1, rightbar pane 2), inner `-L <socket>` (default `work`). Outer panes carry `@orchard-role` (`sidebar`/`work`/`rightbar`); the UIs find the inner client by role (`tmux.WorkPanes`). The launcher recreates the layout when sidebar or work is missing and re-adds a missing rightbar on reattach.
 - Session names: `repo` for the main worktree, `repo/<worktree dir>` for linked ones. Uses the directory, not the branch, so names survive checkouts.
 - Status files are keyed `<socket>/<session>` so other tmux servers can't collide.
 - Repo discovery checks for `.git` before applying prune names, and never descends into a repo.
 - Visible repos live in `~/.config/orchard/projects` (plain path list, not TOML, so the UI can rewrite it without touching config comments). Empty = show all.
 - Base = the repo's default branch (`origin/HEAD`, else local `main`/`master`), not the main checkout. `ListWorktrees` puts it first; when no worktree has it, a `Missing` placeholder stands in (enter creates the worktree; the CLI skips it). Use `Repo.Main()` for the main checkout, never `Worktrees[0]`.
-- Sidebar layout: lazydocker-style boxed panels, `[1] Sessions` (running sessions, `sessionOrder`; spawned sessions nested under their parent) above `[2] Repos`; `1`/`2` switch focus, focused border is blue bold (matches the inner tmux bar) and plain while the work pane has focus, the right border doubles as a scrollbar. Too short for both → only the focused panel.
+- Sidebar layout: lazydocker-style boxed panels, `[1] Sessions` (running sessions, `sessionOrder`; spawned sessions nested under their parent) above `[2] Repos`; `1`–`4` focus a panel, jumping to the other pane when needed (`tmux.FocusRole` selects it and passes the key on), focused border is blue bold (matches the inner tmux bar) and plain while the work pane has focus, the right border doubles as a scrollbar. Too short for both → only the focused panel.
+- Rightbar (`orchard rightbar`, `internal/ui/rightbar.go`): `[3] Pull requests` for the current session's tree (root = the session that spawned the rest; `gh pr list --head <branch>`, at most every 60s per worktree, cached by worktree path in `$XDG_STATE_HOME/orchard/prs.json` and shown stale while refreshing; `r` forces), `[4] Ports` for the same tree, each listener under the session whose worktree holds its cwd (sessions at `$HOME` and Claude's own listeners are skipped). Each source polls on its own timer (current session 300ms, sessions 2s, ports 3s) so none waits on another. Fixed width `rightbar_width`, re-applied by `sidebar-width restore`.
 - Two views: picked repos as a flat list, and `a` (all) as a folder tree under the root (`internal/ui/tree.go`). Folder rows have `repo == -1`.
+- Pane cycling: `Alt+Tab` / `Alt+Shift+Tab` in outer.tmux.conf (`select-pane -t :.+`, unzooming first), and `Tab` / `Shift+Tab` inside the sidebar and rightbar. Plain `Tab` is never bound in the work pane (shell completion).
 - `q` detaches the outer client, `Q` kills the outer server; the inner server is never touched. The launcher recreates the outer session if the sidebar pane is gone.
 - Sidebar width: saved to `$XDG_STATE_HOME/orchard/sidebar-width` only on deliberate resizes (`<`/`>`, border drag binding). Never save from resize hooks: unzoom after a terminal resize reports a scaled width. Window/client resize hooks and unzoom call `orchard sidebar-width restore`.
 - Messages are never typed into a busy Claude (a permission prompt would take the text as its answer). They are typed (bracketed paste) only when the status is idle; otherwise the Stop hook returns `{"decision":"block","reason":<messages>}`. The inbox claims each file by rename, so it is never delivered twice.

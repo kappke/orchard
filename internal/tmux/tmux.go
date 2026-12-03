@@ -69,6 +69,18 @@ func (s Server) Sessions() map[string]bool {
 	return set
 }
 
+// SessionPaths returns each session's start directory (its worktree).
+func (s Server) SessionPaths() map[string]string {
+	out, _ := s.Output("list-sessions", "-F", "#{session_name}\t#{session_path}")
+	paths := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if name, path, ok := strings.Cut(line, "\t"); ok {
+			paths[name] = path
+		}
+	}
+	return paths
+}
+
 // ClientSession returns the session the client on tty is attached to.
 func (s Server) ClientSession(tty string) string {
 	out, _ := s.Output("list-clients", "-F", "#{client_tty}\t#{session_name}")
@@ -113,25 +125,55 @@ func (s Server) Kill(name string) error {
 	return s.Run("kill-session", "-t", "="+name)
 }
 
-// OuterPaneTTYs inspects the tmux window this process runs in (via $TMUX) and
-// returns our own pane id plus the ttys of the sibling panes. The sibling
-// running `tmux -L work attach` is the inner client we drive.
-func OuterPaneTTYs() (self string, others map[string]string) {
+// RoleOption is the outer pane option naming what each pane holds: "sidebar",
+// "work" (the inner client) or "rightbar". Set when the layout is created.
+const RoleOption = "@orchard-role"
+
+type outerPane struct{ id, tty, role string }
+
+// outerPanes lists the panes of the outer window this process runs in (via
+// $TMUX).
+func outerPanes() []outerPane {
 	pane := os.Getenv("TMUX_PANE")
 	if os.Getenv("TMUX") == "" || pane == "" {
-		return "", nil
+		return nil
 	}
-	out, err := exec.Command("tmux", "list-panes", "-t", pane, "-F", "#{pane_id}\t#{pane_tty}").Output()
+	out, err := exec.Command("tmux", "list-panes", "-t", pane, "-F",
+		"#{pane_id}\t#{pane_tty}\t#{"+RoleOption+"}").Output()
 	if err != nil {
-		return pane, nil
+		return nil
 	}
-	others = map[string]string{}
+	var panes []outerPane
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if id, tty, ok := strings.Cut(line, "\t"); ok && id != pane {
-			others[id] = tty
+		if f := strings.Split(line, "\t"); len(f) == 3 {
+			panes = append(panes, outerPane{f[0], f[1], f[2]})
 		}
 	}
-	return pane, others
+	return panes
+}
+
+// WorkPanes returns pane id → tty of the inner-client panes.
+func WorkPanes() map[string]string {
+	panes := map[string]string{}
+	for _, p := range outerPanes() {
+		if p.role == "work" {
+			panes[p.id] = p.tty
+		}
+	}
+	return panes
+}
+
+// FocusRole selects the outer pane with role and types keys into it.
+func FocusRole(role string, keys ...string) {
+	for _, p := range outerPanes() {
+		if p.role == role {
+			SelectOuterPane(p.id)
+			if len(keys) > 0 {
+				_ = exec.Command("tmux", append([]string{"send-keys", "-t", p.id}, keys...)...).Run()
+			}
+			return
+		}
+	}
 }
 
 func SelectOuterPane(id string) {

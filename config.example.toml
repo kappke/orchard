@@ -5,6 +5,7 @@ root = "~/projects"          # scanned recursively for git repos
 editor = "nvim"              # defaults to $EDITOR
 socket = "work"              # inner tmux server: tmux -L work
 sidebar_width = 30           # starting width; resizing (`<` `>` or mouse drag) is remembered in ~/.local/state/orchard/sidebar-width
+rightbar_width = 40          # right pane with open PRs and listening ports
 
 # Folder names never descended into while scanning (repos with these names
 # are still found). Omit to use the built-in list.
@@ -19,6 +20,18 @@ sidebar_width = 30           # starting width; resizing (`<` `>` or mouse drag) 
 # [[windows]]
 # name = "code"
 # cmd = "nvim ."
+
+# Preparing new worktrees (from `w` in the sidebar or `orchard spawn`). Every
+# block whose `repos` glob matches the repo path applies, in order: `copy` and
+# `link` (symlink) take paths relative to the repo, globs allowed, sourced
+# from the main checkout and skipped when missing there or already present;
+# then `run` runs in the new worktree via sh. A failing step is reported but
+# the worktree and its session are still created.
+# [[setup]]
+# repos = ["~/projects/work/**"]
+# copy = [".env", ".env.local"]
+# link = []
+# run = "bun install --frozen-lockfile"
 
 # Claude accounts. Each session gets CLAUDE_CONFIG_DIR from the first account
 # (alphabetical) whose `repos` glob matches the repo path; otherwise the
