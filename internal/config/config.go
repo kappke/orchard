@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -23,7 +24,7 @@ type Window struct {
 }
 
 type Config struct {
-	Root           string             `toml:"root"`
+	Roots          Roots              `toml:"root"`
 	Editor         string             `toml:"editor"`
 	Socket         string             `toml:"socket"`
 	SidebarWidth   int                `toml:"sidebar_width"`
@@ -33,6 +34,28 @@ type Config struct {
 	DefaultAccount string             `toml:"default_account"`
 	Accounts       map[string]Account `toml:"accounts"`
 	Setup          []Setup            `toml:"setup"`
+}
+
+// Roots is `root` in the config: one folder or a list of them.
+type Roots []string
+
+func (r *Roots) UnmarshalTOML(v any) error {
+	switch v := v.(type) {
+	case string:
+		*r = Roots{v}
+	case []any:
+		*r = nil
+		for _, e := range v {
+			s, ok := e.(string)
+			if !ok {
+				return fmt.Errorf("root: expected strings, got %T", e)
+			}
+			*r = append(*r, s)
+		}
+	default:
+		return fmt.Errorf("root: expected a string or a list of strings, got %T", v)
+	}
+	return nil
 }
 
 // Setup prepares new worktrees of matching repos: Copy and Link take paths
@@ -85,8 +108,8 @@ func Load() (*Config, error) {
 // applyDefaults fills unset fields. The two-account mapping is only assumed
 // when there is no config file at all; an existing file is taken literally.
 func (c *Config) applyDefaults(noFile bool) {
-	if c.Root == "" {
-		c.Root = "~/projects"
+	if len(c.Roots) == 0 {
+		c.Roots = Roots{"~/projects"}
 	}
 	if c.Editor == "" {
 		c.Editor = os.Getenv("EDITOR")
@@ -132,7 +155,9 @@ func (c *Config) applyDefaults(noFile bool) {
 		c.DefaultAccount = c.AccountNames()[0]
 	}
 
-	c.Root = Expand(c.Root)
+	for i, r := range c.Roots {
+		c.Roots[i] = Expand(r)
+	}
 	for name, a := range c.Accounts {
 		a.Dir = Expand(a.Dir)
 		for i, r := range a.Repos {

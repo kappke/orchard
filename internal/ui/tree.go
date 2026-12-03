@@ -8,8 +8,8 @@ import (
 	"orchard/internal/git"
 )
 
-// dirNode is a folder between the scan root and the repos, used by the
-// "all repos" view. path is relative to the root ("" for the root itself).
+// dirNode is a folder between the scan roots and the repos, used by the
+// "all repos" view. path is a git.RelPath folder ("" for the top).
 type dirNode struct {
 	path  string
 	dirs  []*dirNode
@@ -18,8 +18,8 @@ type dirNode struct {
 
 func (d *dirNode) name() string { return filepath.Base(d.path) }
 
-// buildTree groups the repos at idx into their folders under root.
-func buildTree(root string, repos []git.Repo, idx []int) *dirNode {
+// buildTree groups the repos at idx into their folders under roots.
+func buildTree(roots []string, repos []git.Repo, idx []int) *dirNode {
 	top := &dirNode{}
 	nodes := map[string]*dirNode{"": top}
 	var ensure func(p string) *dirNode
@@ -34,11 +34,7 @@ func buildTree(root string, repos []git.Repo, idx []int) *dirNode {
 		return n
 	}
 	for _, i := range idx {
-		rel, err := filepath.Rel(root, repos[i].Path)
-		if err != nil || strings.HasPrefix(rel, "..") {
-			rel = filepath.Base(repos[i].Path)
-		}
-		n := ensure(parentDir(rel))
+		n := ensure(relDir(roots, repos[i].Path))
 		n.repos = append(n.repos, i)
 	}
 	for _, n := range nodes {
@@ -61,17 +57,13 @@ func parentDir(rel string) string {
 	return p
 }
 
-// relDir is the folder of repo relative to root ("" when directly under it).
-func relDir(root, repoPath string) string {
-	rel, err := filepath.Rel(root, repoPath)
-	if err != nil || strings.HasPrefix(rel, "..") {
-		return ""
-	}
-	return parentDir(rel)
+// relDir is the tree folder holding repoPath ("" at the top).
+func relDir(roots []string, repoPath string) string {
+	return parentDir(git.RelPath(roots, repoPath))
 }
 
 // inDir reports whether repoPath sits somewhere below the folder dir.
-func inDir(root, dir, repoPath string) bool {
-	d := relDir(root, repoPath)
+func inDir(roots []string, dir, repoPath string) bool {
+	d := relDir(roots, repoPath)
 	return d == dir || strings.HasPrefix(d, dir+"/")
 }

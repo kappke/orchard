@@ -67,7 +67,7 @@ func (o *Orchard) Spawn(opts SpawnOpts) error {
 	if !opts.Here && opts.Branch == "" {
 		return errors.New("--branch is required (or --here to use the main checkout)")
 	}
-	repos := git.Scan(o.Cfg.Root, o.Cfg.Prune)
+	repos := git.Scan(o.Cfg.Roots, o.Cfg.Prune)
 	repo, err := workspace.Resolve(repos, opts.Repo)
 	if err != nil {
 		return err
@@ -240,7 +240,7 @@ func (o *Orchard) List(asJSON bool) error {
 	sessions := o.Srv.Sessions()
 	states := status.ReadAll()
 	var entries []Entry
-	for _, r := range git.Scan(o.Cfg.Root, o.Cfg.Prune) {
+	for _, r := range git.Scan(o.Cfg.Roots, o.Cfg.Prune) {
 		account, _ := o.Cfg.AccountFor(r.Path)
 		for _, wt := range r.Worktrees {
 			if wt.Missing {

@@ -53,10 +53,40 @@ func TestParseWorktreesEmpty(t *testing.T) {
 }
 
 func TestRepoNames(t *testing.T) {
-	got := RepoNames("/r", []string{"/r/api", "/r/work/foo", "/r/me/foo"})
+	got := RepoNames([]string{"/r"}, []string{"/r/api", "/r/work/foo", "/r/me/foo"})
 	want := map[string]string{"/r/api": "api", "/r/work/foo": "work/foo", "/r/me/foo": "me/foo"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
+	}
+	got = RepoNames([]string{"/r", "/s"}, []string{"/r/foo", "/s/foo", "/s/bar"})
+	want = map[string]string{"/r/foo": "r/foo", "/s/foo": "s/foo", "/s/bar": "bar"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestRelPath(t *testing.T) {
+	for _, c := range []struct {
+		roots      []string
+		path, want string
+	}{
+		{[]string{"/p"}, "/p/work/a", "work/a"},
+		{[]string{"/p", "/code"}, "/code/a", "code/a"},
+		{[]string{"/p", "/p/work"}, "/p/work/a", "work/a"}, // deepest root wins
+		{[]string{"/p", "/code"}, "/codex/a", "a"},         // outside every root
+		{[]string{"/p", "/code"}, "/p/..x/a", "p/..x/a"},
+	} {
+		if got := RelPath(c.roots, c.path); got != c.want {
+			t.Errorf("RelPath(%v, %q) = %q, want %q", c.roots, c.path, got, c.want)
+		}
+	}
+}
+
+func TestScanDedupesNestedRoots(t *testing.T) {
+	root := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(root, "work/b/.git"), 0o755)
+	if got := Scan([]string{root, filepath.Join(root, "work")}, nil); len(got) != 1 {
+		t.Fatalf("got %d repos", len(got))
 	}
 }
 

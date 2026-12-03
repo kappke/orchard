@@ -16,7 +16,7 @@ func TestBuildTree(t *testing.T) {
 		{Path: "/p/work/archive/old"},
 		{Path: "/p/Beta"},
 	}
-	top := buildTree("/p", repos, []int{0, 1, 2, 3, 4, 5})
+	top := buildTree([]string{"/p"}, repos, []int{0, 1, 2, 3, 4, 5})
 
 	if len(top.dirs) != 1 || top.dirs[0].path != "work" {
 		t.Fatalf("top dirs = %+v", top.dirs)
@@ -37,10 +37,25 @@ func TestBuildTree(t *testing.T) {
 }
 
 func TestInDir(t *testing.T) {
-	if !inDir("/p", "work", "/p/work/archive/old") || !inDir("/p", "work", "/p/work/api") {
+	p := []string{"/p"}
+	if !inDir(p, "work", "/p/work/archive/old") || !inDir(p, "work", "/p/work/api") {
 		t.Error("nested repo not in dir")
 	}
-	if inDir("/p", "work", "/p/workshop/x") || inDir("/p", "work", "/p/api") {
+	if inDir(p, "work", "/p/workshop/x") || inDir(p, "work", "/p/api") {
 		t.Error("sibling counted as inside dir")
+	}
+}
+
+func TestBuildTreeRoots(t *testing.T) {
+	repos := []git.Repo{{Path: "/p/a"}, {Path: "/code/work/b"}}
+	top := buildTree([]string{"/p", "/code"}, repos, []int{0, 1})
+	if len(top.dirs) != 2 || top.dirs[0].path != "code" || top.dirs[1].path != "p" {
+		t.Fatalf("top dirs = %+v", top.dirs)
+	}
+	if code := top.dirs[0]; len(code.dirs) != 1 || code.dirs[0].path != "code/work" {
+		t.Fatalf("code dirs = %+v", code.dirs)
+	}
+	if !reflect.DeepEqual(top.dirs[1].repos, []int{0}) || len(top.repos) != 0 {
+		t.Errorf("p repos = %v, top repos = %v", top.dirs[1].repos, top.repos)
 	}
 }

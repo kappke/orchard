@@ -167,9 +167,27 @@ func FindRepos(root string, prune []string) []string {
 	return repos
 }
 
-// RepoNames gives each repo its basename, falling back to the path relative
-// to root when two repos share a basename.
-func RepoNames(root string, paths []string) map[string]string {
+// RelPath is repoPath relative to the deepest root containing it. With more
+// than one root it is prefixed by that root's basename, so repos under
+// different roots stay apart. Outside every root it is the basename.
+func RelPath(roots []string, repoPath string) string {
+	best, rel := "", filepath.Base(repoPath)
+	for _, root := range roots {
+		r, err := filepath.Rel(root, repoPath)
+		if err != nil || r == ".." || strings.HasPrefix(r, "../") || len(root) <= len(best) {
+			continue
+		}
+		best, rel = root, r
+		if len(roots) > 1 {
+			rel = filepath.Join(filepath.Base(root), r)
+		}
+	}
+	return rel
+}
+
+// RepoNames gives each repo its basename, falling back to its RelPath when
+// two repos share a basename.
+func RepoNames(roots []string, paths []string) map[string]string {
 	count := map[string]int{}
 	for _, p := range paths {
 		count[filepath.Base(p)]++
@@ -178,18 +196,26 @@ func RepoNames(root string, paths []string) map[string]string {
 	for _, p := range paths {
 		name := filepath.Base(p)
 		if count[name] > 1 {
-			if rel, err := filepath.Rel(root, p); err == nil {
-				name = rel
-			}
+			name = RelPath(roots, p)
 		}
 		names[p] = name
 	}
 	return names
 }
 
-func Scan(root string, prune []string) []Repo {
-	paths := FindRepos(root, prune)
-	names := RepoNames(root, paths)
+// Scan finds the repos under every root, each once even when roots nest.
+func Scan(roots []string, prune []string) []Repo {
+	seen := map[string]bool{}
+	var paths []string
+	for _, root := range roots {
+		for _, p := range FindRepos(root, prune) {
+			if !seen[p] {
+				seen[p] = true
+				paths = append(paths, p)
+			}
+		}
+	}
+	names := RepoNames(roots, paths)
 	repos := make([]Repo, len(paths))
 	var wg sync.WaitGroup
 	for i, p := range paths {

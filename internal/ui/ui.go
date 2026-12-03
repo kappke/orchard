@@ -164,8 +164,8 @@ func tick() tea.Cmd {
 }
 
 func (m *Model) scan() tea.Cmd {
-	root, prune := m.cfg.Root, m.cfg.Prune
-	return func() tea.Msg { return reposMsg(git.Scan(root, prune)) }
+	roots, prune := m.cfg.Roots, m.cfg.Prune
+	return func() tea.Msg { return reposMsg(git.Scan(roots, prune)) }
 }
 
 func (m *Model) snapshot() tea.Cmd {
@@ -674,7 +674,7 @@ func (m *Model) allRows() []row {
 	saved := m.dirOpen
 	m.dirOpen = map[string]bool{}
 	for _, r := range m.repos {
-		for d := relDir(m.cfg.Root, r.Path); d != ""; d = parentDir(d) {
+		for d := relDir(m.cfg.Roots, r.Path); d != ""; d = parentDir(d) {
 			m.dirOpen[d] = true
 		}
 	}
@@ -834,7 +834,7 @@ func (m *Model) rows() []row {
 		}
 		return rows
 	}
-	return m.appendDir(rows, buildTree(m.cfg.Root, m.repos, idx), "", true)
+	return m.appendDir(rows, buildTree(m.cfg.Roots, m.repos, idx), "", true)
 }
 
 // appendDir adds a folder's subfolders and repos. Top-level items get no
@@ -913,7 +913,7 @@ func (m *Model) collapseOrUp(r row) {
 		if r.isDir() {
 			parent = parentDir(r.dir)
 		} else {
-			parent = relDir(m.cfg.Root, m.repos[r.repo].Path)
+			parent = relDir(m.cfg.Roots, m.repos[r.repo].Path)
 		}
 		if parent != "" {
 			m.restore(dirKey(parent))
@@ -923,7 +923,7 @@ func (m *Model) collapseOrUp(r row) {
 
 // openDirsFor opens every folder above repoPath in the tree.
 func (m *Model) openDirsFor(repoPath string) {
-	for d := relDir(m.cfg.Root, repoPath); d != ""; d = parentDir(d) {
+	for d := relDir(m.cfg.Roots, repoPath); d != ""; d = parentDir(d) {
 		m.dirOpen[d] = true
 	}
 }
@@ -934,7 +934,7 @@ func (m *Model) togglePickedDir(dir string) tea.Cmd {
 	var inside []string
 	all := true
 	for _, r := range m.repos {
-		if inDir(m.cfg.Root, dir, r.Path) {
+		if inDir(m.cfg.Roots, dir, r.Path) {
 			inside = append(inside, r.Path)
 			all = all && m.picked[r.Path]
 		}
@@ -1241,7 +1241,7 @@ func (m *Model) renderRow(r row, selected bool, w int) string {
 		var inside []git.Repo
 		picked := 0
 		for _, repo := range m.repos {
-			if inDir(m.cfg.Root, r.dir, repo.Path) {
+			if inDir(m.cfg.Roots, r.dir, repo.Path) {
 				inside = append(inside, repo)
 				if m.picked[repo.Path] {
 					picked++

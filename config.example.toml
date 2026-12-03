@@ -1,7 +1,8 @@
 # ~/.config/orchard/config.toml
 # Without this file, orchard uses exactly these values.
 
-root = "~/projects"          # scanned recursively for git repos
+root = "~/projects"          # scanned recursively for git repos; a list scans several:
+                             # root = ["~/projects", "~/code"]
 editor = "nvim"              # defaults to $EDITOR
 socket = "work"              # inner tmux server: tmux -L work
 sidebar_width = 30           # starting width; resizing (`<` `>` or mouse drag) is remembered in ~/.local/state/orchard/sidebar-width

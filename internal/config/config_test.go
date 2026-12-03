@@ -1,8 +1,11 @@
 package config
 
 import (
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/BurntSushi/toml"
 )
 
 func TestGlobMatch(t *testing.T) {
@@ -65,5 +68,27 @@ func TestSetupsFor(t *testing.T) {
 	}
 	if got := c.SetupsFor("/p/home"); len(got) != 0 {
 		t.Fatalf("unexpected match: %v", got)
+	}
+}
+
+func TestRoots(t *testing.T) {
+	for _, c := range []struct {
+		src  string
+		want []string
+	}{
+		{`root = "/a"`, []string{"/a"}},
+		{`root = ["/a", "/b"]`, []string{"/a", "/b"}},
+	} {
+		var cfg Config
+		if _, err := toml.Decode(c.src, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual([]string(cfg.Roots), c.want) {
+			t.Errorf("%s: got %v", c.src, cfg.Roots)
+		}
+	}
+	var cfg Config
+	if _, err := toml.Decode(`root = 1`, &cfg); err == nil {
+		t.Error("root = 1: want error")
 	}
 }
