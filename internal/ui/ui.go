@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,7 @@ type mode int
 const (
 	normal mode = iota
 	newWorktree
+	newSession
 	confirming
 	filtering
 	help
@@ -41,13 +43,14 @@ const (
 )
 
 type row struct {
-	repo  int    // -1 for folder rows
-	wt    int    // -1 for the repo header
-	dir   string // folder path relative to root, for folder rows
-	guide string // tree connectors drawn before the row (├── , │   , …)
+	repo    int    // -1 for folder rows and repo-less sessions
+	wt      int    // -1 for the repo header
+	dir     string // folder path relative to root, for folder rows
+	session string // name of a session outside any repo (sessions panel only)
+	guide   string // tree connectors drawn before the row (├── , │   , …)
 }
 
-func (r row) isDir() bool { return r.repo < 0 }
+func (r row) isDir() bool { return r.repo < 0 && r.session == "" }
 
 type (
 	reposMsg     []git.Repo
@@ -291,13 +294,19 @@ func (m *Model) setRepos(repos []git.Repo) {
 	m.restore(key)
 }
 
-func (m *Model) unknownSessions(sessions map[string]bool) map[string]bool {
+// knownSessions is the session name of every known worktree.
+func (m *Model) knownSessions() map[string]bool {
 	known := map[string]bool{}
 	for _, r := range m.repos {
 		for _, wt := range r.Worktrees {
 			known[tmux.SessionName(r.Name, wt)] = true
 		}
 	}
+	return known
+}
+
+func (m *Model) unknownSessions(sessions map[string]bool) map[string]bool {
+	known := m.knownSessions()
 	unknown := map[string]bool{}
 	for name := range sessions {
 		if !known[name] {
@@ -336,6 +345,8 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 	switch m.mode {
 	case newWorktree:
 		return m.promptKey(k, func(branch string) tea.Cmd { return m.addWorktree(branch) })
+	case newSession:
+		return m.promptKey(k, func(dir string) tea.Cmd { return m.newSession(dir) })
 	case filtering:
 		switch k.Type {
 		case tea.KeyEnter:
@@ -450,6 +461,8 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 		if r, ok := m.selected(); ok && !r.isDir() {
 			m.mode, m.input = newWorktree, ""
 		}
+	case "n":
+		m.mode, m.input = newSession, "~/"
 	case "x":
 		if r, ok := m.selected(); ok && r.wt >= 0 {
 			repo, wt := m.repos[r.repo], m.repos[r.repo].Worktrees[r.wt]
@@ -494,14 +507,17 @@ func (m *Model) sessionKey(k tea.KeyMsg) (tea.Cmd, bool) {
 		m.sessCursor = len(order) - 1
 	case "enter":
 		if r, ok := m.selectedSession(order); ok {
+			if r.session != "" {
+				return m.switchTo(r.session), true
+			}
 			return m.open(m.repos[r.repo], m.repos[r.repo].Worktrees[r.wt]), true
 		}
 	case "x":
 		if r, ok := m.selectedSession(order); ok {
-			name := tmux.SessionName(m.repos[r.repo].Name, m.repos[r.repo].Worktrees[r.wt])
+			name := m.sessionNameOf(r)
 			m.confirm("kill "+name+"?", func() tea.Cmd { return m.kill(name) })
 		}
-	case "q", "ctrl+c", "Q", "?", "<", ">", "alt+up", "alt+down", "r", "1", "2", "3", "4", "tab", "shift+tab":
+	case "q", "ctrl+c", "Q", "?", "<", ">", "alt+up", "alt+down", "r", "n", "1", "2", "3", "4", "tab", "shift+tab":
 		return nil, false
 	}
 	m.sessCursor = min(max(m.sessCursor, 0), max(len(order)-1, 0))
@@ -526,7 +542,7 @@ func (m *Model) promptKey(k tea.KeyMsg, submit func(string) tea.Cmd) tea.Cmd {
 		m.mode = normal
 	case tea.KeyBackspace:
 		m.input = dropLast(m.input)
-	case tea.KeyRunes:
+	case tea.KeyRunes, tea.KeySpace:
 		m.input += string(k.Runes)
 	}
 	return nil
@@ -539,14 +555,53 @@ func (m *Model) open(repo git.Repo, wt git.Worktree) tea.Cmd {
 		if err != nil {
 			return doneMsg{err: err}
 		}
-		for id, tty := range tmux.WorkPanes() {
-			if err := srv.Switch(tty, name); err != nil {
-				return doneMsg{err: err}
-			}
-			tmux.SelectOuterPane(id)
-			return doneMsg{msg: "→ " + name}
+		return switchWork(srv, name)
+	}
+}
+
+func (m *Model) switchTo(name string) tea.Cmd {
+	srv := m.srv
+	return func() tea.Msg { return switchWork(srv, name) }
+}
+
+// switchWork shows session name in the work pane and focuses that pane.
+func switchWork(srv tmux.Server, name string) doneMsg {
+	for id, tty := range tmux.WorkPanes() {
+		if err := srv.Switch(tty, name); err != nil {
+			return doneMsg{err: err}
 		}
-		return doneMsg{msg: "created " + name + " (no inner client)"}
+		tmux.SelectOuterPane(id)
+		return doneMsg{msg: "→ " + name}
+	}
+	return doneMsg{msg: "created " + name + " (no inner client)"}
+}
+
+// newSession opens a session outside any repo, named after dir, with the
+// configured windows. An existing session of that name is just shown.
+func (m *Model) newSession(input string) tea.Cmd {
+	dir, err := filepath.Abs(config.Expand(input))
+	if err == nil {
+		var info os.FileInfo
+		if info, err = os.Stat(dir); err == nil && !info.IsDir() {
+			err = fmt.Errorf("%s is not a directory", input)
+		}
+	}
+	if err != nil {
+		m.msg = "error: " + err.Error()
+		return nil
+	}
+	name := tmux.SanitizeName(filepath.Base(dir))
+	if m.knownSessions()[name] && !m.sessions[name] {
+		m.msg = "error: " + name + " is a repo session name; open it from [2] Repos"
+		return nil
+	}
+	m.panel = sessionsPanel
+	cfg, srv := m.cfg, m.srv
+	return func() tea.Msg {
+		if _, err := workspace.EnsureAt(cfg, srv, name, dir, dir, ""); err != nil {
+			return doneMsg{err: err}
+		}
+		return switchWork(srv, name)
 	}
 }
 
@@ -601,8 +656,8 @@ func (m *Model) deleteWorktree(repo git.Repo, wt git.Worktree) tea.Cmd {
 }
 
 // sessionOrder lists running sessions in sidebar order, including those
-// inside collapsed repos and folders, with spawned ones nested under their
-// parent.
+// inside collapsed repos and folders, then sessions outside any repo by
+// name, with spawned ones nested under their parent.
 func (m *Model) sessionOrder() []row {
 	var order []row
 	seen := map[int]bool{}
@@ -618,10 +673,24 @@ func (m *Model) sessionOrder() []row {
 			}
 		}
 	}
+	// Before the first scan every session would look repo-less.
+	if m.scanned {
+		var loose []string
+		for name := range m.unknownSessions(m.sessions) {
+			loose = append(loose, name)
+		}
+		sort.Strings(loose)
+		for _, name := range loose {
+			order = append(order, row{repo: -1, wt: -1, session: name})
+		}
+	}
 	return nestSessions(order, m.sessionNameOf, m.parents)
 }
 
 func (m *Model) sessionNameOf(r row) string {
+	if r.session != "" {
+		return r.session
+	}
 	return tmux.SessionName(m.repos[r.repo].Name, m.repos[r.repo].Worktrees[r.wt])
 }
 
@@ -692,7 +761,7 @@ func (m *Model) cycle(forward bool) tea.Cmd {
 	}
 	i := -1
 	for j, r := range order {
-		if tmux.SessionName(m.repos[r.repo].Name, m.repos[r.repo].Worktrees[r.wt]) == m.current {
+		if m.sessionNameOf(r) == m.current {
 			i = j
 		}
 	}
@@ -708,12 +777,14 @@ func (m *Model) cycle(forward bool) tea.Cmd {
 	}
 	target := order[i]
 	m.sessCursor = i
-	repo := m.repos[target.repo]
-	name := tmux.SessionName(repo.Name, repo.Worktrees[target.wt])
+	name := m.sessionNameOf(target)
 	m.current = name
-	m.expanded[repo.Path] = true
-	m.openDirsFor(repo.Path)
-	m.restore(m.rowKey(target))
+	if target.session == "" {
+		repo := m.repos[target.repo]
+		m.expanded[repo.Path] = true
+		m.openDirsFor(repo.Path)
+		m.restore(m.rowKey(target))
+	}
 
 	srv := m.srv
 	return func() tea.Msg {
@@ -1079,6 +1150,7 @@ enter  open session
 j / k  move
 h / l  collapse / expand
 w      new worktree
+n      new session in any folder
 x      kill session, or delete
        a worktree with no session
 Alt+↑↓ previous / next session
@@ -1339,6 +1411,8 @@ func (m *Model) footer() string {
 	switch m.mode {
 	case newWorktree:
 		return truncate("branch: "+m.input+"█ "+dimStyle.Render("enter create · esc cancel"), m.width)
+	case newSession:
+		return truncate("dir: "+m.input+"█ "+dimStyle.Render("enter open · esc cancel"), m.width)
 	case confirming:
 		return waitingStyle.Render(truncate(m.prompt+" y/N", m.width))
 	case help:

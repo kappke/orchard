@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"orchard/internal/config"
+	"orchard/internal/routine"
 	"orchard/internal/status"
 	"orchard/internal/tmux"
 )
@@ -43,6 +44,9 @@ func outerConf() (string, error) {
 func Run(cfg *config.Config) error {
 	if os.Getenv("TMUX") != "" {
 		return fmt.Errorf("already inside tmux; run orchard from a plain terminal")
+	}
+	if err := routine.StartDaemon(cfg); err != nil {
+		fmt.Fprintln(os.Stderr, "orchard: starting the routine scheduler:", err)
 	}
 	outer := tmux.Server{Socket: OuterSocket}
 	roles := paneRoles(outer)

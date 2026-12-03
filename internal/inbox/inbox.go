@@ -96,6 +96,7 @@ type Meta struct {
 	Parent  string    `json:"parent"` // status key of the spawning session
 	Branch  string    `json:"branch"`
 	Brief   string    `json:"brief"` // path of the brief file
+	Routine string    `json:"routine,omitempty"`
 	Created time.Time `json:"created"`
 }
 

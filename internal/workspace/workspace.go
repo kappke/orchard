@@ -17,17 +17,24 @@ import (
 // claudeCmd replaces the command of the Claude window.
 func Ensure(cfg *config.Config, srv tmux.Server, repo git.Repo, wt git.Worktree, claudeCmd string) (name string, created bool, err error) {
 	name = tmux.SessionName(repo.Name, wt)
+	created, err = EnsureAt(cfg, srv, name, wt.Path, repo.Path, claudeCmd)
+	return name, created, err
+}
+
+// EnsureAt creates session name in dir unless it already exists, with the
+// Claude account that matches accountPath.
+func EnsureAt(cfg *config.Config, srv tmux.Server, name, dir, accountPath, claudeCmd string) (created bool, err error) {
 	if srv.Sessions()[name] {
-		return name, false, nil
+		return false, nil
 	}
-	_, acct := cfg.AccountFor(repo.Path)
+	_, acct := cfg.AccountFor(accountPath)
 	env := map[string]string{"CLAUDE_CONFIG_DIR": acct.Dir}
 	windows := cfg.Windows
 	if claudeCmd != "" {
 		windows = append([]config.Window(nil), windows...)
 		windows[ClaudeWindow(windows)].Cmd = claudeCmd
 	}
-	return name, true, srv.Create(name, wt.Path, env, windows)
+	return true, srv.Create(name, dir, env, windows)
 }
 
 // ClaudeWindow is the index of the window running Claude: the first whose

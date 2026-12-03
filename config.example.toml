@@ -34,6 +34,27 @@ rightbar_width = 40          # right pane with open PRs and listening ports
 # link = []
 # run = "bun install --frozen-lockfile"
 
+# Routines: Claude sessions started on a cron schedule (minute hour day month
+# weekday, or @hourly/@daily/@weekly/@monthly/@yearly; local time). `orchard`
+# starts the scheduler in the background; `orchard routine list` shows next
+# and last runs, `orchard routine run <name>` runs one now. With `repo`, the
+# routine works in a worktree for `branch` ({date} and {time} are filled in,
+# so each run can get a fresh one) or, without `branch`, in the main checkout.
+# Without `repo` it runs in `dir` (default ~) as session routine/<name>.
+# If the session is still open from an earlier run, the brief is sent to it
+# as a message instead. Runs missed while the scheduler was down are skipped.
+# [[routines]]
+# name = "deps"
+# schedule = "0 9 * * mon"
+# repo = "web"
+# branch = "routine/deps-{date}"
+# brief = "Update outdated dependencies, run the tests, open a PR."
+# [[routines]]
+# name = "inbox"
+# schedule = "30 8 * * 1-5"
+# dir = "~/notes"
+# brief_file = "~/notes/morning.md"
+
 # Claude accounts. Each session gets CLAUDE_CONFIG_DIR from the first account
 # (alphabetical) whose `repos` glob matches the repo path; otherwise the
 # default. `*` stays inside one folder, `**` crosses folders.

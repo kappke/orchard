@@ -7,11 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"orchard/internal/config"
 	"orchard/internal/delegate"
 	"orchard/internal/hooks"
 	"orchard/internal/launch"
+	"orchard/internal/routine"
 	"orchard/internal/ui"
 )
 
@@ -33,6 +35,14 @@ For agents (work across repos by delegating):
   orchard send <session> <text>             message a session (delivered when its Claude is free)
   orchard report <text>                     message the session that spawned this one
   --brief - / text - reads from stdin; --brief-file <path> reads a file.
+
+Routines ([[routines]] in the config: Claude sessions on a cron schedule):
+  orchard routine list      schedules, next and last runs
+  orchard routine run <name>
+                            run one now; its session closes when Claude is done,
+                            output saved under ~/.local/state/orchard/routines/
+  orchard routine daemon    the scheduler (orchard starts it in the background;
+                            logs to ~/.local/state/orchard/routines.log)
 
   orchard hook <event>     (called by Claude Code hooks) idle|working|waiting|stop|end
 `
@@ -56,6 +66,11 @@ func run(args []string) error {
 			fmt.Print(delegate.Hook(args[1]))
 		}
 		return nil
+	}
+
+	// Run detached by the Stop hook; needs no config.
+	if cmd == "routine" && len(args) == 4 && args[1] == "reap" {
+		return routine.Reap(args[2], args[3])
 	}
 
 	cfg, err := config.Load()
@@ -108,6 +123,8 @@ func run(args []string) error {
 			return err
 		}
 		return agents.Report(text)
+	case "routine", "routines":
+		return routineCmd(cfg, args[1:])
 	case "":
 		return launch.Run(cfg)
 	case "ui":
@@ -127,6 +144,29 @@ func run(args []string) error {
 	}
 	fmt.Fprint(os.Stderr, usage)
 	return fmt.Errorf("unknown command %q", cmd)
+}
+
+func routineCmd(cfg *config.Config, args []string) error {
+	sub := "list"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	switch {
+	case sub == "list" && len(args) <= 1:
+		return routine.List(cfg, os.Stdout)
+	case sub == "run" && len(args) == 2:
+		r, ok := cfg.Routine(args[1])
+		if !ok {
+			return fmt.Errorf("no routine %q (see `orchard routine list`)", args[1])
+		}
+		if err := routine.Validate(r); err != nil {
+			return err
+		}
+		return routine.Run(cfg, os.Stdout, r, time.Now())
+	case sub == "daemon" && len(args) == 1:
+		return routine.Daemon(os.Stdout)
+	}
+	return fmt.Errorf("usage: orchard routine [list | run <name> | daemon]")
 }
 
 func install(cfg *config.Config, remove bool) error {

@@ -34,6 +34,7 @@ type Config struct {
 	DefaultAccount string             `toml:"default_account"`
 	Accounts       map[string]Account `toml:"accounts"`
 	Setup          []Setup            `toml:"setup"`
+	Routines       []Routine          `toml:"routines"`
 }
 
 // Roots is `root` in the config: one folder or a list of them.
@@ -66,6 +67,30 @@ type Setup struct {
 	Copy  []string `toml:"copy"`
 	Link  []string `toml:"link"`
 	Run   string   `toml:"run"`
+}
+
+// Routine starts Claude on Brief whenever Schedule (a cron expression)
+// matches. With Repo it runs in that repo: in a worktree for Branch, which
+// may contain {date} and {time}, or in the main checkout when Branch is
+// empty. Without Repo it runs in Dir (default ~).
+type Routine struct {
+	Name      string `toml:"name"`
+	Schedule  string `toml:"schedule"`
+	Repo      string `toml:"repo"`
+	Branch    string `toml:"branch"`
+	Dir       string `toml:"dir"`
+	Brief     string `toml:"brief"`
+	BriefFile string `toml:"brief_file"`
+}
+
+// Routine returns the routine called name.
+func (c *Config) Routine(name string) (Routine, bool) {
+	for _, r := range c.Routines {
+		if r.Name == name {
+			return r, true
+		}
+	}
+	return Routine{}, false
 }
 
 var defaultPrune = []string{
@@ -168,6 +193,16 @@ func (c *Config) applyDefaults(noFile bool) {
 	for _, s := range c.Setup {
 		for i, r := range s.Repos {
 			s.Repos[i] = Expand(r)
+		}
+	}
+	for i := range c.Routines {
+		r := &c.Routines[i]
+		if r.Dir == "" {
+			r.Dir = "~"
+		}
+		r.Dir = Expand(r.Dir)
+		if r.BriefFile != "" {
+			r.BriefFile = Expand(r.BriefFile)
 		}
 	}
 }

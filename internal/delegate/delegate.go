@@ -51,10 +51,22 @@ func (o *Orchard) caller() string {
 }
 
 type SpawnOpts struct {
-	Repo   string
+	Repo   string // empty: run in Dir, outside any repo (needs Session)
 	Branch string
 	Here   bool // use the main checkout instead of a new worktree
 	Brief  string
+
+	Dir     string
+	Session string // session name when there is no Repo
+	Routine string // the routine starting this session, if any
+}
+
+// target is where a spawned Claude works.
+type target struct {
+	session     string
+	dir         string
+	branch      string // "" outside a repo
+	accountPath string
 }
 
 // Spawn opens a session for repo (in a new or existing worktree for the
@@ -64,13 +76,78 @@ func (o *Orchard) Spawn(opts SpawnOpts) error {
 	if strings.TrimSpace(opts.Brief) == "" {
 		return errors.New("empty brief")
 	}
+	t, err := o.target(opts)
+	if err != nil {
+		return err
+	}
+
+	parent := ""
+	if opts.Routine == "" {
+		parent = o.caller()
+	}
+	brief := composeBrief(parent, opts.Routine, t, opts.Brief)
+
+	if o.Srv.Sessions()[t.session] {
+		from := parent
+		if opts.Routine != "" {
+			from = "routine " + opts.Routine
+		}
+		if err := o.deliver(t.session, from, brief, false); err != nil {
+			return err
+		}
+		fmt.Fprintf(o.Out, "session %s already exists; sent the brief to it as a message\n", t.session)
+		return nil
+	}
+
+	briefPath, err := writeBrief(o.key(t.session), brief)
+	if err != nil {
+		return err
+	}
+	cmd := "claude \"$(cat " + shellQuote(briefPath) + ")\""
+	if _, err := workspace.EnsureAt(o.Cfg, o.Srv, t.session, t.dir, t.accountPath, cmd); err != nil {
+		return err
+	}
+	meta := inbox.Meta{Branch: t.branch, Brief: briefPath, Created: time.Now(), Routine: opts.Routine}
+	if parent != "" {
+		meta.Parent = o.key(parent)
+	}
+	if err := inbox.SaveMeta(o.key(t.session), meta); err != nil {
+		return err
+	}
+
+	account, _ := o.Cfg.AccountFor(t.accountPath)
+	by := ""
+	switch {
+	case opts.Routine != "":
+		by = " by routine " + opts.Routine
+	case parent != "":
+		by = " by " + parent
+	}
+	notify.Send("orchard: "+t.session+" started", "Claude spawned"+by+"\n"+firstLine(opts.Brief))
+	fmt.Fprintf(o.Out, "spawned %s\n  dir:      %s\n", t.session, t.dir)
+	if t.branch != "" {
+		fmt.Fprintf(o.Out, "  branch:   %s\n", t.branch)
+	}
+	fmt.Fprintf(o.Out, "  account:  %s\n", account)
+	return nil
+}
+
+// target resolves (and creates, when needed) the worktree a spawn runs in.
+func (o *Orchard) target(opts SpawnOpts) (target, error) {
+	if opts.Repo == "" {
+		if opts.Session == "" || opts.Dir == "" {
+			return target{}, errors.New("a spawn without a repo needs a session name and a directory")
+		}
+		name := tmux.SanitizeName(opts.Session)
+		return target{session: name, dir: opts.Dir, accountPath: opts.Dir}, nil
+	}
 	if !opts.Here && opts.Branch == "" {
-		return errors.New("--branch is required (or --here to use the main checkout)")
+		return target{}, errors.New("--branch is required (or --here to use the main checkout)")
 	}
 	repos := git.Scan(o.Cfg.Roots, o.Cfg.Prune)
 	repo, err := workspace.Resolve(repos, opts.Repo)
 	if err != nil {
-		return err
+		return target{}, err
 	}
 
 	wt := repo.Main()
@@ -81,7 +158,7 @@ func (o *Orchard) Spawn(opts SpawnOpts) error {
 		} else {
 			path, err := workspace.AddWorktree(o.Cfg, repo, opts.Branch)
 			if path == "" {
-				return fmt.Errorf("creating worktree: %w", err)
+				return target{}, fmt.Errorf("creating worktree: %w", err)
 			}
 			if err != nil {
 				fmt.Fprintf(o.Out, "warning: %v\n", err)
@@ -89,53 +166,24 @@ func (o *Orchard) Spawn(opts SpawnOpts) error {
 			wt = git.Worktree{Path: path, Branch: opts.Branch}
 		}
 	}
-
-	parent := o.caller()
-	name := tmux.SessionName(repo.Name, wt)
-	brief := composeBrief(parent, repo, wt, opts.Brief)
-
-	if o.Srv.Sessions()[name] {
-		if err := o.deliver(name, parent, brief, false); err != nil {
-			return err
-		}
-		fmt.Fprintf(o.Out, "session %s already exists; sent the brief to it as a message\n", name)
-		return nil
-	}
-
-	briefPath, err := writeBrief(o.key(name), brief)
-	if err != nil {
-		return err
-	}
-	cmd := "claude \"$(cat " + shellQuote(briefPath) + ")\""
-	if _, _, err := workspace.Ensure(o.Cfg, o.Srv, repo, wt, cmd); err != nil {
-		return err
-	}
-	meta := inbox.Meta{Branch: wt.Branch, Brief: briefPath, Created: time.Now()}
-	if parent != "" {
-		meta.Parent = o.key(parent)
-	}
-	if err := inbox.SaveMeta(o.key(name), meta); err != nil {
-		return err
-	}
-
-	account, _ := o.Cfg.AccountFor(repo.Path)
-	by := ""
-	if parent != "" {
-		by = " by " + parent
-	}
-	notify.Send("orchard: "+name+" started", "Claude spawned"+by+"\n"+firstLine(opts.Brief))
-	fmt.Fprintf(o.Out, "spawned %s\n  worktree: %s\n  branch:   %s\n  account:  %s\n", name, wt.Path, wt.Label(), account)
-	return nil
+	return target{session: tmux.SessionName(repo.Name, wt), dir: wt.Path, branch: wt.Label(), accountPath: repo.Path}, nil
 }
 
-func composeBrief(parent string, repo git.Repo, wt git.Worktree, task string) string {
+func composeBrief(parent, routine string, t target, task string) string {
 	var b strings.Builder
 	from := "orchard"
-	if parent != "" {
+	switch {
+	case routine != "":
+		from = fmt.Sprintf("the orchard routine %q", routine)
+	case parent != "":
 		from = fmt.Sprintf("the Claude session %q via orchard", parent)
 	}
 	fmt.Fprintf(&b, "You were started by %s.\n", from)
-	fmt.Fprintf(&b, "Work only in this repository: %s (branch %s).\n\n", wt.Path, wt.Label())
+	if t.branch != "" {
+		fmt.Fprintf(&b, "Work only in this repository: %s (branch %s).\n\n", t.dir, t.branch)
+	} else {
+		fmt.Fprintf(&b, "Working directory: %s.\n\n", t.dir)
+	}
 	b.WriteString("Task:\n")
 	b.WriteString(strings.TrimSpace(task))
 	b.WriteString("\n")

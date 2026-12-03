@@ -37,6 +37,7 @@ orchard                      # from a plain terminal (not inside tmux)
 | `enter` | open the session (create if missing) and focus it; on a repo row, opens the main worktree |
 | `h` / `l`, `space` | collapse / expand a folder or repo; `h` on something already collapsed jumps to its parent folder |
 | `w` | new worktree for the selected repo: type a branch; an existing local/remote branch is checked out, otherwise it's created from HEAD |
+| `n` | new session outside any repo: type a folder; the session is named after it and gets the usual windows. Sessions outside repos (yours, `home`, repo-less routines) are listed under `[1] Sessions` |
 | `x` | on a running session: kill it (asks y/N). On a worktree with no session: delete the worktree with `git worktree remove` (asks y/N; refused if it has changes; the branch is kept) |
 | `/` | filter repos by name (`esc` clears) |
 | `s` | pick / unpick the repo under the cursor; on a folder, picks every repo inside (or unpicks them all if they are all picked) |
@@ -101,6 +102,28 @@ orchard report "done: renamed, redirect added"        # from a spawned session, 
   They use `notify-send` when installed, otherwise D-Bus via `busctl`.
 
 `--brief -` and `send <session> -` read from stdin; `--brief-file <path>` reads a file.
+
+## Routines
+
+Scheduled Claude sessions. Add `[[routines]]` to the config (see [`config.example.toml`](config.example.toml)):
+
+```toml
+[[routines]]
+name = "deps"
+schedule = "0 9 * * mon"          # cron: minute hour day month weekday, or @daily etc.
+repo = "web"                      # omit to run in `dir` (default ~) instead
+branch = "routine/deps-{date}"    # omit for the main checkout; {date} {time} make a fresh worktree per run
+brief = "Update outdated dependencies, run the tests, open a PR."
+```
+
+```sh
+orchard routine list          # schedules, next and last runs
+orchard routine run deps      # run one now
+```
+
+When Claude finishes, the routine's session closes by itself and its output is saved to `~/.local/state/orchard/routines/<name>/` (a desktop notification says where). If you're watching the session at that moment, it stays open: you've taken over. Worktrees a routine created are kept.
+
+`orchard` starts the scheduler in the background (`orchard routine daemon`, log in `~/.local/state/orchard/routines.log`). It reloads the config every minute, so new routines apply without a restart. Runs missed while it was down are skipped. If a routine's session is still open, the new brief is sent to it as a message.
 
 ## Config
 
