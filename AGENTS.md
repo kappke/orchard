@@ -1,6 +1,6 @@
 # AGENTS.md
 
-orchard: a Go (bubbletea) tmux sidebar for repos/worktrees with Claude Code status. Single binary, `cmd/orchard`.
+orchard: a Go (bubbletea) terminal workspace on tmux: a session per repo/worktree, with Claude Code status, PRs and ports in side panes. Single binary, `cmd/orchard`.
 
 ## Layout
 
