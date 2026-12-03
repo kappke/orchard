@@ -1232,7 +1232,9 @@ var (
 	dimStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 	currentStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("4")).Bold(true)
 	selectedStyle = lipgloss.NewStyle().Reverse(true)
-	dirStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
+	// Magenta: blue already marks the current session.
+	blurredSelStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("5")).Bold(true)
+	dirStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
 	// Blue bold matches the inner tmux status bar.
 	focusStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("4")).Bold(true)
 	borderStyle = lipgloss.NewStyle()
@@ -1281,7 +1283,7 @@ func (m *Model) sessionsBox(order []row, height int) string {
 		lines = append(lines, dimStyle.Render(truncate("no sessions", w)))
 	}
 	for i := m.sessOffset; i < len(order) && i < m.sessOffset+h; i++ {
-		lines = append(lines, m.renderSession(order[i], m.panel == sessionsPanel && i == m.sessCursor, w))
+		lines = append(lines, m.renderSession(order[i], cursorAt(i == m.sessCursor, m.panel == sessionsPanel && !m.blurred), w))
 	}
 	return box("[1]─Sessions", lines, m.width, height, m.panel == sessionsPanel && !m.blurred, len(order), m.sessOffset)
 }
@@ -1292,7 +1294,7 @@ func (m *Model) reposBox(height int) string {
 	m.offset = scroll(m.cursor, m.offset, len(rows), h)
 	var lines []string
 	for i := m.offset; i < len(rows) && i < m.offset+h; i++ {
-		lines = append(lines, m.renderRow(rows[i], m.panel == reposPanel && i == m.cursor, w))
+		lines = append(lines, m.renderRow(rows[i], cursorAt(i == m.cursor, m.panel == reposPanel && !m.blurred), w))
 	}
 	title := "[2]─Repos"
 	if m.showAll {
@@ -1354,7 +1356,7 @@ func box(title string, lines []string, width, height int, focused bool, total, o
 	return b.String()
 }
 
-func (m *Model) renderRow(r row, selected bool, w int) string {
+func (m *Model) renderRow(r row, sel highlight, w int) string {
 	guide := dimStyle.Render(r.guide)
 	gw := lipgloss.Width(r.guide)
 	arrow := "▸ "
@@ -1424,10 +1426,10 @@ func (m *Model) renderRow(r row, selected bool, w int) string {
 		left = guide + m.glyph(name) + " " + label + dimStyle.Render(suffix)
 	}
 
-	return fill(left, right, w, selected)
+	return fill(left, right, w, sel)
 }
 
-func (m *Model) renderSession(r row, selected bool, w int) string {
+func (m *Model) renderSession(r row, sel highlight, w int) string {
 	name := m.sessionNameOf(r)
 	right := m.sessionBadges(name, w, !m.sessions[m.parents[name]])
 	gw := lipgloss.Width(r.guide)
@@ -1435,7 +1437,7 @@ func (m *Model) renderSession(r row, selected bool, w int) string {
 	if name == m.current {
 		label = currentStyle.Render(label)
 	}
-	return fill(dimStyle.Render(r.guide)+m.glyph(name)+" "+label, right, w, selected)
+	return fill(dimStyle.Render(r.guide)+m.glyph(name)+" "+label, right, w, sel)
 }
 
 // sessionBadges: unread messages and, with showParent, the session that
@@ -1451,12 +1453,35 @@ func (m *Model) sessionBadges(name string, w int, showParent bool) string {
 	return s
 }
 
+// highlight is how a row shows the cursor: reversed in the focused panel,
+// only recolored in the others so the focused one stands out.
+type highlight int
+
+const (
+	noCursor highlight = iota
+	focusedCursor
+	blurredCursor
+)
+
+func cursorAt(here, focused bool) highlight {
+	switch {
+	case !here:
+		return noCursor
+	case focused:
+		return focusedCursor
+	}
+	return blurredCursor
+}
+
 // fill pads left and right apart to width w.
-func fill(left, right string, w int, selected bool) string {
+func fill(left, right string, w int, sel highlight) string {
 	pad := strings.Repeat(" ", max(w-lipgloss.Width(left)-lipgloss.Width(right), 0))
 	line := left + pad + right
-	if selected {
+	switch sel {
+	case focusedCursor:
 		return selectedStyle.Render(stripANSI(line))
+	case blurredCursor:
+		return blurredSelStyle.Render(stripANSI(line))
 	}
 	return line
 }
@@ -1480,7 +1505,7 @@ func (m *Model) footer() string {
 	}
 	hint := "? keys"
 	msg := truncate(m.msg, m.width-len(hint)-1)
-	return fill(dimStyle.Render(msg), dimStyle.Render(hint), m.width, false)
+	return fill(dimStyle.Render(msg), dimStyle.Render(hint), m.width, noCursor)
 }
 
 func truncate(s string, n int) string {

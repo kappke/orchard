@@ -425,10 +425,10 @@ func (m *Rightbar) portItems() []rightItem {
 	return items
 }
 
-func (it rightItem) render(selected bool, w int) string {
+func (it rightItem) render(sel highlight, w int) string {
 	right := truncate(it.right, max(w/2, 0))
 	label := truncate(it.text, w-lipgloss.Width(it.guide)-lipgloss.Width(right))
-	return fill(dimStyle.Render(it.guide)+it.style.Render(label), right, w, selected)
+	return fill(dimStyle.Render(it.guide)+it.style.Render(label), right, w, sel)
 }
 
 func (m *Rightbar) View() string {
@@ -470,7 +470,7 @@ func (m *Rightbar) panelBox(panel int, title string, items []rightItem, height i
 	m.offset[panel] = scroll(m.cursor[panel], m.offset[panel], len(items), h)
 	var lines []string
 	for i := m.offset[panel]; i < len(items) && i < m.offset[panel]+h; i++ {
-		lines = append(lines, items[i].render(focused && i == m.cursor[panel], w))
+		lines = append(lines, items[i].render(cursorAt(i == m.cursor[panel], focused && !m.blurred), w))
 	}
 	return box(title, lines, m.width, height, focused && !m.blurred, len(items), m.offset[panel])
 }
