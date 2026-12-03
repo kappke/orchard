@@ -1,16 +1,10 @@
 # orchard
 
-A tmux sidebar listing every git repo and worktree under `~/projects`, with live Claude Code status per session.
+**Run a Claude Code session per git worktree, and see them all at once.**
 
-```
-┌ sidebar ─────────────────┬ inner tmux (-L work) ───────────────┐
-│ ▾ api                 me │                                     │
-│ ├── ● main               │   ai │ term │ code                  │
-│ └── ! feat/auth          │                                     │
-│ ▸ frontend          ! me │                                     │
-│ ▸ auth-api          work │                                     │
-└──────────────────────────┴─────────────────────────────────────┘
-```
+orchard is a tmux sidebar for every repo and worktree under `~/projects`. Each one gets its own session, with live Claude status next to it, so you can tell at a glance which agent is working, which one is waiting on you, and jump straight to it. Agents can split work into new worktrees, and those show up nested under the session that spawned them, with their PRs and dev-server ports on the right.
+
+![orchard: sessions and repos on the left, Claude in the middle, PRs and ports on the right](docs/demo.gif)
 
 `●` Claude working · `!` Claude waiting for you · `○` session open, idle · blank = no session
 
