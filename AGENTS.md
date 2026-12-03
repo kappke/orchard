@@ -38,7 +38,7 @@ orchard: a Go (bubbletea) terminal workspace on tmux: a session per repo/worktre
 - Notifications only for unwatched sessions (`Server.Watched`), and only on state changes. Parent→child messages don't notify; reports do.
 - `orchard hook` never fails and never loads config: it must not slow or break Claude.
 - Routines: one scheduler per user (`orchard routine daemon`, flock on `$XDG_STATE_HOME/orchard/routines.lock`), started detached by the launcher when routines exist, logging to `routines.log`. It wakes each minute, reloads the config, and fires matching routines not already run that minute (`routines.json` holds last runs). Missed runs are skipped. Routine sessions have no parent; repo-less ones are named `routine/<name>` and run in `dir`. `inbox.Meta.Routine` marks them: the Stop hook starts `orchard routine reap` detached (a hook can't kill its own session), which saves the scrollback to `routines/<name>/` and kills the session, unless it is watched, has queued messages or is no longer idle. Worktrees are kept.
-- Sessions outside repos: `n` in the sidebar opens one in any folder, named after the folder, with the configured windows (`workspace.EnsureAt`).
+- Sessions outside repos: `n` in the sidebar opens one in any folder with the configured windows (`workspace.EnsureAt`), asking for a name (default: the folder's). `R` in `[1]` renames them; repo sessions can't be renamed since their names come from the worktree. A rename moves the status file, inbox and meta, and repoints children's `Meta.Parent` (`status.Rename`, `inbox.Rename`).
 - Dependencies: bubbletea, lipgloss, BurntSushi/toml only. Polling (2s) instead of fsnotify.
 
 ## Testing

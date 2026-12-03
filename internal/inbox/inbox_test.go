@@ -50,3 +50,31 @@ func TestMeta(t *testing.T) {
 		t.Fatal("meta survived Forget")
 	}
 }
+
+func TestRename(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	if err := Put("work/old", Message{From: "user", Text: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveMeta("work/old", Meta{Routine: "nightly"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveMeta("work/child", Meta{Parent: "work/old"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Rename("work/old", "work/new"); err != nil {
+		t.Fatal(err)
+	}
+	if Count("work/old") != 0 || Count("work/new") != 1 {
+		t.Fatal("inbox not moved")
+	}
+	if m, ok := LoadMeta("work/new"); !ok || m.Routine != "nightly" {
+		t.Fatalf("meta not moved: %+v %v", m, ok)
+	}
+	if m, _ := LoadMeta("work/child"); m.Parent != "work/new" {
+		t.Fatalf("child parent = %q", m.Parent)
+	}
+	if err := Rename("work/none", "work/other"); err != nil {
+		t.Fatalf("renaming a session without inbox: %v", err)
+	}
+}

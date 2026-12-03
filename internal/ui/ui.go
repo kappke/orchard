@@ -32,6 +32,8 @@ const (
 	normal mode = iota
 	newWorktree
 	newSession
+	sessionName
+	renameSession
 	confirming
 	filtering
 	help
@@ -98,6 +100,7 @@ type Model struct {
 
 	mode   mode
 	input  string
+	target string // folder of the new session, or session being renamed
 	filter string
 	prompt string         // question shown while confirming
 	onYes  func() tea.Cmd // action run when the answer is y
@@ -346,7 +349,11 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 	case newWorktree:
 		return m.promptKey(k, func(branch string) tea.Cmd { return m.addWorktree(branch) })
 	case newSession:
-		return m.promptKey(k, func(dir string) tea.Cmd { return m.newSession(dir) })
+		return m.promptKey(k, func(dir string) tea.Cmd { return m.askSessionName(dir) })
+	case sessionName:
+		return m.promptKey(k, func(name string) tea.Cmd { return m.newSession(m.target, name) })
+	case renameSession:
+		return m.promptKey(k, func(name string) tea.Cmd { return m.rename(m.target, name) })
 	case filtering:
 		switch k.Type {
 		case tea.KeyEnter:
@@ -532,6 +539,14 @@ func (m *Model) sessionKey(k tea.KeyMsg) (tea.Cmd, bool) {
 			name := m.sessionNameOf(r)
 			m.confirm("kill "+name+"?", func() tea.Cmd { return m.kill(name) })
 		}
+	case "R":
+		if r, ok := m.selectedSession(order); ok {
+			if r.session == "" {
+				m.msg = "only sessions outside repos can be renamed"
+			} else {
+				m.mode, m.target, m.input = renameSession, r.session, r.session
+			}
+		}
 	case "q", "ctrl+c", "Q", "?", "<", ">", "alt+up", "alt+down", "r", "n", "1", "2", "3", "4", "tab", "shift+tab":
 		return nil, false
 	}
@@ -591,9 +606,9 @@ func switchWork(srv tmux.Server, name string) doneMsg {
 	return doneMsg{msg: "created " + name + " (no inner client)"}
 }
 
-// newSession opens a session outside any repo, named after dir, with the
-// configured windows. An existing session of that name is just shown.
-func (m *Model) newSession(input string) tea.Cmd {
+// askSessionName checks the folder for a new session and asks for its name,
+// suggesting the folder's.
+func (m *Model) askSessionName(input string) tea.Cmd {
 	dir, err := filepath.Abs(config.Expand(input))
 	if err == nil {
 		var info os.FileInfo
@@ -605,7 +620,14 @@ func (m *Model) newSession(input string) tea.Cmd {
 		m.msg = "error: " + err.Error()
 		return nil
 	}
-	name := tmux.SanitizeName(filepath.Base(dir))
+	m.mode, m.target, m.input = sessionName, dir, tmux.SanitizeName(filepath.Base(dir))
+	return nil
+}
+
+// newSession opens a session outside any repo in dir with the configured
+// windows. An existing session of that name is just shown.
+func (m *Model) newSession(dir, name string) tea.Cmd {
+	name = tmux.SanitizeName(name)
 	if m.knownSessions()[name] && !m.sessions[name] {
 		m.msg = "error: " + name + " is a repo session name; open it from [2] Repos"
 		return nil
@@ -617,6 +639,35 @@ func (m *Model) newSession(input string) tea.Cmd {
 			return doneMsg{err: err}
 		}
 		return switchWork(srv, name)
+	}
+}
+
+// rename renames a session outside any repo, moving its state, inbox and
+// metadata along. Repo session names are derived from their worktree, so
+// those can't be renamed, nor can a session take one of their names.
+func (m *Model) rename(from, to string) tea.Cmd {
+	to = tmux.SanitizeName(to)
+	switch {
+	case to == from:
+		return nil
+	case m.sessions[to]:
+		m.msg = "error: session " + to + " already exists"
+		return nil
+	case m.knownSessions()[to]:
+		m.msg = "error: " + to + " is a repo session name"
+		return nil
+	}
+	srv, socket := m.srv, m.cfg.Socket
+	return func() tea.Msg {
+		if err := srv.Rename(from, to); err != nil {
+			return doneMsg{err: err}
+		}
+		fromKey, toKey := status.Key(socket, from), status.Key(socket, to)
+		err := status.Rename(fromKey, toKey)
+		if ierr := inbox.Rename(fromKey, toKey); err == nil {
+			err = ierr
+		}
+		return doneMsg{msg: "renamed " + from + " → " + to, err: err}
 	}
 }
 
@@ -1154,6 +1205,7 @@ j / k  move
 h / l  collapse / expand
 w      new worktree
 n      new session in any folder
+R      rename session (outside repos)
 x      kill session, or delete
        a worktree with no session
 Alt+↑↓ previous / next session
@@ -1414,7 +1466,11 @@ func (m *Model) footer() string {
 	case newWorktree:
 		return truncate("branch: "+m.input+"█ "+dimStyle.Render("enter create · esc cancel"), m.width)
 	case newSession:
-		return truncate("dir: "+m.input+"█ "+dimStyle.Render("enter open · esc cancel"), m.width)
+		return truncate("dir: "+m.input+"█ "+dimStyle.Render("enter next · esc cancel"), m.width)
+	case sessionName:
+		return truncate("name: "+m.input+"█ "+dimStyle.Render("enter open · esc cancel"), m.width)
+	case renameSession:
+		return truncate("rename: "+m.input+"█ "+dimStyle.Render("enter save · esc cancel"), m.width)
 	case confirming:
 		return waitingStyle.Render(truncate(m.prompt+" y/N", m.width))
 	case help:

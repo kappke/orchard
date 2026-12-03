@@ -126,3 +126,32 @@ func Forget(key string) {
 	_ = os.RemoveAll(dir(key))
 	_ = os.Remove(metaPath(key))
 }
+
+// Rename moves a renamed session's inbox and metadata to its new key and
+// repoints the sessions it spawned.
+func Rename(from, to string) error {
+	if err := os.Rename(dir(from), dir(to)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.Rename(metaPath(from), metaPath(to)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	entries, _ := os.ReadDir(filepath.Dir(metaPath(to)))
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok {
+			continue
+		}
+		key, err := url.PathUnescape(name)
+		if err != nil {
+			continue
+		}
+		if m, ok := LoadMeta(key); ok && m.Parent == from {
+			m.Parent = to
+			if err := SaveMeta(key, m); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

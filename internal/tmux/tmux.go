@@ -121,6 +121,10 @@ func (s Server) Switch(clientTTY, name string) error {
 	return s.Run("switch-client", "-c", clientTTY, "-t", "="+name)
 }
 
+func (s Server) Rename(from, to string) error {
+	return s.Run("rename-session", "-t", "="+from, to)
+}
+
 func (s Server) Kill(name string) error {
 	return s.Run("kill-session", "-t", "="+name)
 }

@@ -91,3 +91,11 @@ func Read(key string) (State, bool) {
 	}
 	return s, true
 }
+
+// Rename moves a renamed session's state to its new key.
+func Rename(from, to string) error {
+	if err := os.Rename(file(from), file(to)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}

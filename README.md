@@ -37,7 +37,8 @@ orchard                      # from a plain terminal (not inside tmux)
 | `enter` | open the session (create if missing) and focus it; on a repo row, opens the main worktree |
 | `h` / `l`, `space` | collapse / expand a folder or repo; `h` on something already collapsed jumps to its parent folder |
 | `w` | new worktree for the selected repo: type a branch; an existing local/remote branch is checked out, otherwise it's created from HEAD |
-| `n` | new session outside any repo: type a folder; the session is named after it and gets the usual windows. Sessions outside repos (yours, `home`, repo-less routines) are listed under `[1] Sessions` |
+| `n` | new session outside any repo: type a folder, then a name (defaults to the folder's); it gets the usual windows. Sessions outside repos (yours, `home`, repo-less routines) are listed under `[1] Sessions` |
+| `R` | rename a session outside any repo (in `[1] Sessions`) |
 | `x` | on a running session: kill it (asks y/N). On a worktree with no session: delete the worktree with `git worktree remove` (asks y/N; refused if it has changes; the branch is kept) |
 | `/` | filter repos by name (`esc` clears) |
 | `s` | pick / unpick the repo under the cursor; on a folder, picks every repo inside (or unpicks them all if they are all picked) |
