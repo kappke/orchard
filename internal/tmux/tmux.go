@@ -38,7 +38,7 @@ type Server struct{ Socket string }
 
 func (s Server) cmd(args ...string) *exec.Cmd {
 	c := exec.Command("tmux", append([]string{"-L", s.Socket}, args...)...)
-	c.Env = withoutTMUX()
+	c.Env = innerEnv()
 	return c
 }
 
@@ -190,10 +190,13 @@ type Error struct{ msg string }
 
 func (e *Error) Error() string { return e.msg }
 
-func withoutTMUX() []string {
+// innerEnv is the environment for inner-server calls: without TMUX, so tmux
+// doesn't refuse to nest, and without CLAUDE_CONFIG_DIR, so a server started
+// from inside a session doesn't hand that session's account to every other.
+func innerEnv() []string {
 	var env []string
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "TMUX=") && !strings.HasPrefix(kv, "TMUX_PANE=") {
+		if !strings.HasPrefix(kv, "TMUX=") && !strings.HasPrefix(kv, "TMUX_PANE=") && !strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") {
 			env = append(env, kv)
 		}
 	}

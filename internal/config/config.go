@@ -18,6 +18,12 @@ type Account struct {
 	Repos []string `toml:"repos"`
 }
 
+// IsDefaultDir reports whether the account is Claude's own default config
+// dir, ~/.claude, which Claude only fully uses with CLAUDE_CONFIG_DIR unset.
+func (a Account) IsDefaultDir() bool {
+	return filepath.Clean(Expand(a.Dir)) == filepath.Join(home(), ".claude")
+}
+
 type Window struct {
 	Name string `toml:"name"`
 	Cmd  string `toml:"cmd"`

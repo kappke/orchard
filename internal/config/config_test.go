@@ -92,3 +92,19 @@ func TestRoots(t *testing.T) {
 		t.Error("root = 1: want error")
 	}
 }
+
+func TestAccountIsDefaultDir(t *testing.T) {
+	t.Setenv("HOME", "/home/u")
+	for dir, want := range map[string]bool{
+		"~/.claude":       true,
+		"~/.claude/":      true,
+		"/home/u/.claude": true,
+		"$HOME/.claude":   true,
+		"~/.claude-work":  false,
+		"/other/.claude":  false,
+	} {
+		if got := (Account{Dir: dir}).IsDefaultDir(); got != want {
+			t.Errorf("%s: got %v", dir, got)
+		}
+	}
+}

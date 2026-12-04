@@ -28,7 +28,13 @@ func EnsureAt(cfg *config.Config, srv tmux.Server, name, dir, accountPath, claud
 		return false, nil
 	}
 	_, acct := cfg.AccountFor(accountPath)
-	env := map[string]string{"CLAUDE_CONFIG_DIR": acct.Dir}
+	// Claude reads MCP servers and project state from ~/.claude.json only
+	// when CLAUDE_CONFIG_DIR is unset; set to ~/.claude it switches to
+	// ~/.claude/.claude.json, which `claude mcp add` never wrote to.
+	env := map[string]string{}
+	if !acct.IsDefaultDir() {
+		env["CLAUDE_CONFIG_DIR"] = acct.Dir
+	}
 	windows := cfg.Windows
 	if claudeCmd != "" {
 		windows = append([]config.Window(nil), windows...)
