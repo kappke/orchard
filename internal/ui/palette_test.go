@@ -16,3 +16,20 @@ func TestFuzzy(t *testing.T) {
 		t.Errorf("consecutive match should score higher: %d <= %d", tight, loose)
 	}
 }
+
+func TestTailFit(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		n    int
+		want string
+	}{
+		{"short", 10, "short"},
+		{"a long prompt", 8, "… prompt"},
+		{"abc", 1, "…"},
+		{"açúcar demais", 7, "…demais"},
+	} {
+		if got := tailFit(c.in, c.n); got != c.want {
+			t.Errorf("tailFit(%q, %d) = %q, want %q", c.in, c.n, got, c.want)
+		}
+	}
+}

@@ -604,6 +604,22 @@ var (
 	pointerStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("4")).Bold(true)
 )
 
+// tailFit keeps the end of s, where typing happens, within n columns,
+// marking cut text with "…".
+func tailFit(s string, n int) string {
+	if lipgloss.Width(s) <= n {
+		return s
+	}
+	if n <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	for len(r) > 0 && lipgloss.Width(string(r))+1 > n {
+		r = r[1:]
+	}
+	return "…" + string(r)
+}
+
 // listHeight is the number of list lines: borders, the query line, its rule
 // and the footer take five.
 func (p *Palette) listHeight() int { return max(p.height-5, 1) }
@@ -625,13 +641,13 @@ func (p *Palette) View() string {
 		if p.chatDir != "" && len(p.cfg.Accounts) > 1 {
 			label = focusStyle.Render(p.ask) + dimStyle.Render(" as ") + detailStyle.Render(p.chatAccount(p.chatDir)) + " "
 		}
-		lines = append(lines, label+p.input+"█")
+		lines = append(lines, label+tailFit(p.input, w-lipgloss.Width(label)-1)+"█")
 	default:
 		prefix := pointerStyle.Render("❯ ")
 		if p.sub != nil {
 			prefix = focusStyle.Render(p.subLabel+" ") + prefix
 		}
-		lines = append(lines, prefix+p.query+"█")
+		lines = append(lines, prefix+tailFit(p.query, w-lipgloss.Width(prefix)-1)+"█")
 	}
 	lines = append(lines, dimStyle.Render(strings.Repeat("─", w)))
 
