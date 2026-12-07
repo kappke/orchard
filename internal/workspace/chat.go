@@ -81,17 +81,17 @@ Examples:
 %s
 >>>`
 
-// NameChat asks Haiku, through the claude CLI and the Claude account for
-// dir, for a short name for a chat starting with text. User settings are
-// skipped so hooks don't run and CLAUDE.md doesn't steer the answer.
-func NameChat(cfg *config.Config, dir, text string) (string, error) {
+// NameChat asks Haiku, through the claude CLI and the Claude account acct,
+// for a short name for a chat starting with text. User settings are skipped
+// so hooks don't run and CLAUDE.md doesn't steer the answer.
+func NameChat(acct config.Account, text string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "claude", "-p", "--model", "haiku", "--setting-sources=",
 		"--tools", "", "--no-session-persistence", fmt.Sprintf(namePrompt, text))
 	cmd.Dir = os.TempDir()
 	cmd.Env = os.Environ()
-	if _, acct := cfg.AccountFor(dir); !acct.IsDefaultDir() {
+	if !acct.IsDefaultDir() {
 		cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+config.Expand(acct.Dir))
 	} else {
 		cmd.Env = withoutVar(cmd.Env, "CLAUDE_CONFIG_DIR")
@@ -107,10 +107,15 @@ func NameChat(cfg *config.Config, dir, text string) (string, error) {
 	return name, nil
 }
 
-// RenameChat renames session to what Haiku calls text, unless naming fails or
-// the session is gone (closed or renamed meanwhile).
-func RenameChat(cfg *config.Config, session, dir, text string) error {
-	name, err := NameChat(cfg, dir, text)
+// RenameChat renames session to what Haiku, on the named account, calls
+// text, unless naming fails or the session is gone (closed or renamed
+// meanwhile).
+func RenameChat(cfg *config.Config, session, account, text string) error {
+	acct, ok := cfg.Accounts[account]
+	if !ok {
+		_, acct = cfg.AccountFor("")
+	}
+	name, err := NameChat(acct, text)
 	if err != nil {
 		return err
 	}

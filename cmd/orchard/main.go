@@ -139,7 +139,7 @@ func run(args []string) error {
 	case "chat-name":
 		// Started detached by the palette for a new chat.
 		if len(args) != 4 {
-			return fmt.Errorf("usage: orchard chat-name <session> <dir> <text>")
+			return fmt.Errorf("usage: orchard chat-name <session> <account> <text>")
 		}
 		return workspace.RenameChat(cfg, args[1], args[2], args[3])
 	case "sidebar-width":

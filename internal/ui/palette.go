@@ -45,6 +45,12 @@ type Palette struct {
 	// worktree); esc goes back to the commands.
 	sub      []paletteItem
 	subLabel string
+
+	// The chat being started: the message prompt for it is open, or the
+	// "Ask Claude" row is in the list. Tab cycles its account, which
+	// defaults to the one the config picks for the folder.
+	chatDir string
+	account string
 }
 
 type paletteItem struct {
@@ -128,10 +134,12 @@ func (p *Palette) key(k tea.KeyMsg) tea.Cmd {
 		switch k.Type {
 		case tea.KeyEnter:
 			submit := p.onInput
-			p.onInput = nil
+			p.onInput, p.chatDir = nil, ""
 			return submit(strings.TrimSpace(p.input))
 		case tea.KeyEsc:
-			p.onInput = nil
+			p.onInput, p.chatDir = nil, ""
+		case tea.KeyTab, tea.KeyShiftTab:
+			p.cycleAccount(k.Type == tea.KeyTab)
 		case tea.KeyBackspace:
 			p.input = dropLast(p.input)
 		case tea.KeyRunes, tea.KeySpace:
@@ -158,9 +166,17 @@ func (p *Palette) key(k tea.KeyMsg) tea.Cmd {
 			p.msg = ""
 			return items[p.cursor].act()
 		}
-	case "up", "ctrl+k", "shift+tab":
+	case "tab", "shift+tab":
+		if p.chatDir != "" {
+			p.cycleAccount(k.String() == "tab")
+		} else if k.String() == "tab" {
+			p.cursor++
+		} else {
+			p.cursor--
+		}
+	case "up", "ctrl+k":
 		p.cursor--
-	case "down", "ctrl+j", "tab":
+	case "down", "ctrl+j":
 		p.cursor++
 	case "pgup":
 		p.cursor -= p.listHeight()
@@ -223,13 +239,23 @@ func (p *Palette) items() []paletteItem {
 		out = append(out, it)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].score > out[j].score })
+	if p.onInput == nil {
+		p.chatDir = ""
+	}
 	if commands || query == "" {
 		return out
+	}
+	if p.onInput == nil {
+		p.chatDir = p.cfg.ChatDir
+	}
+	hint := "→ " + workspace.ChatName(query) + " in " + tildePath(p.cfg.ChatDir)
+	if len(p.cfg.Accounts) > 1 {
+		hint += " as " + p.chatAccount(p.cfg.ChatDir)
 	}
 	chat := paletteItem{
 		name:  "Ask Claude",
 		glyph: focusStyle.Render("✦"),
-		hint:  "→ " + workspace.ChatName(query) + " in " + tildePath(p.cfg.ChatDir),
+		hint:  hint,
 		act:   func() tea.Cmd { return p.chat(p.cfg.ChatDir, query) },
 	}
 	chat.detail = query
@@ -302,7 +328,9 @@ func (p *Palette) commands() []paletteItem {
 	}
 	create, destroy := styled(primaryStyle), styled(dangerStyle)
 	chatIn := func(dir string) tea.Cmd {
-		return p.askFor("message", "", func(text string) tea.Cmd { return p.chat(dir, text) })
+		p.askFor("message", "", func(text string) tea.Cmd { return p.chat(dir, text) })
+		p.chatDir, p.account = dir, ""
+		return nil
 	}
 	items := []paletteItem{create("New chat", func() tea.Cmd { return chatIn(p.cfg.ChatDir) })}
 	if dir := p.paths[p.current]; dir != "" {
@@ -417,6 +445,7 @@ func (p *Palette) chat(dir, text string) tea.Cmd {
 		}
 	}
 	name := workspace.FreeName(workspace.ChatName(text), taken)
+	account := p.chatAccount(dir)
 	claude := "claude"
 	if text != "" {
 		claude += " " + workspace.ShellQuote(text)
@@ -426,14 +455,44 @@ func (p *Palette) chat(dir, text string) tea.Cmd {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return doneMsg{err: err}
 		}
-		if _, err := workspace.EnsureAt(cfg, srv, name, dir, dir, claude); err != nil {
+		if _, err := workspace.EnsureWith(cfg, srv, name, dir, cfg.Accounts[account], claude); err != nil {
 			return doneMsg{err: err}
 		}
 		if text != "" {
-			workspace.Detach("chat-name", name, dir, text)
+			workspace.Detach("chat-name", name, account, text)
 		}
 		return switchWork(srv, name)
 	}
+}
+
+// chatAccount is the account a chat in dir opens with: the one picked with
+// Tab, else the one the config assigns to dir.
+func (p *Palette) chatAccount(dir string) string {
+	if _, ok := p.cfg.Accounts[p.account]; ok {
+		return p.account
+	}
+	name, _ := p.cfg.AccountFor(dir)
+	return name
+}
+
+// cycleAccount moves the chat being started to the next (or previous)
+// account.
+func (p *Palette) cycleAccount(forward bool) {
+	names := p.cfg.AccountNames()
+	if p.chatDir == "" || len(names) < 2 {
+		return
+	}
+	i := 0
+	for j, n := range names {
+		if n == p.chatAccount(p.chatDir) {
+			i = j
+		}
+	}
+	step := 1
+	if !forward {
+		step = len(names) - 1
+	}
+	p.account = names[(i+step)%len(names)]
 }
 
 func (p *Palette) addWorktree(repo git.Repo, branch string) tea.Cmd {
@@ -527,7 +586,11 @@ func (p *Palette) View() string {
 	case p.onYes != nil:
 		lines = append(lines, waitingStyle.Render(truncate(p.prompt+" y/N", w)))
 	case p.onInput != nil:
-		lines = append(lines, focusStyle.Render(p.ask+" ")+p.input+"█")
+		label := focusStyle.Render(p.ask + " ")
+		if p.chatDir != "" && len(p.cfg.Accounts) > 1 {
+			label = focusStyle.Render(p.ask) + dimStyle.Render(" as ") + detailStyle.Render(p.chatAccount(p.chatDir)) + " "
+		}
+		lines = append(lines, label+p.input+"█")
 	default:
 		prefix := pointerStyle.Render("❯ ")
 		if p.sub != nil {
@@ -548,10 +611,15 @@ func (p *Palette) View() string {
 	lines = append(lines, list...)
 
 	footer := "↑↓ move · enter open · > commands · esc close"
+	if p.chatDir != "" && len(p.cfg.Accounts) > 1 {
+		footer = "↑↓ move · enter open · tab account · > commands · esc"
+	}
 	if p.sub != nil {
 		footer = "↑↓ move · enter pick · esc back"
 	}
 	switch {
+	case p.onInput != nil && p.chatDir != "" && len(p.cfg.Accounts) > 1:
+		footer = "enter start · tab account · esc back"
 	case p.onInput != nil:
 		footer = "enter ok · esc back"
 	case p.onYes != nil:

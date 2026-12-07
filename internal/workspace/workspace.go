@@ -24,10 +24,15 @@ func Ensure(cfg *config.Config, srv tmux.Server, repo git.Repo, wt git.Worktree,
 // EnsureAt creates session name in dir unless it already exists, with the
 // Claude account that matches accountPath.
 func EnsureAt(cfg *config.Config, srv tmux.Server, name, dir, accountPath, claudeCmd string) (created bool, err error) {
+	_, acct := cfg.AccountFor(accountPath)
+	return EnsureWith(cfg, srv, name, dir, acct, claudeCmd)
+}
+
+// EnsureWith is EnsureAt with the Claude account given.
+func EnsureWith(cfg *config.Config, srv tmux.Server, name, dir string, acct config.Account, claudeCmd string) (created bool, err error) {
 	if srv.Sessions()[name] {
 		return false, nil
 	}
-	_, acct := cfg.AccountFor(accountPath)
 	// Claude reads MCP servers and project state from ~/.claude.json only
 	// when CLAUDE_CONFIG_DIR is unset; set to ~/.claude it switches to
 	// ~/.claude/.claude.json, which `claude mcp add` never wrote to.
