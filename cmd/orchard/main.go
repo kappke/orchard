@@ -15,6 +15,7 @@ import (
 	"orchard/internal/launch"
 	"orchard/internal/routine"
 	"orchard/internal/ui"
+	"orchard/internal/workspace"
 )
 
 const usage = `orchard — tmux project/worktree sidebar
@@ -22,6 +23,8 @@ const usage = `orchard — tmux project/worktree sidebar
   orchard                  open (or reattach to) the sidebar layout
   orchard ui               run only the sidebar TUI
   orchard rightbar         run only the right pane (open PRs, ports)
+  orchard palette          Ctrl+P popup: jump to a session or worktree, start a
+                           chat, or run a command (">")
   orchard install          set up every configured CLAUDE_CONFIG_DIR: status hooks,
                            allow rules for the agent commands, orchard-delegate skill
   orchard uninstall        remove all of that again
@@ -131,6 +134,14 @@ func run(args []string) error {
 		return ui.Run(cfg)
 	case "rightbar":
 		return ui.RunRightbar(cfg)
+	case "palette":
+		return ui.RunPalette(cfg)
+	case "chat-name":
+		// Started detached by the palette for a new chat.
+		if len(args) != 4 {
+			return fmt.Errorf("usage: orchard chat-name <session> <dir> <text>")
+		}
+		return workspace.RenameChat(cfg, args[1], args[2], args[3])
 	case "sidebar-width":
 		if len(args) == 2 && args[1] == "save" {
 			return launch.SaveWidth()

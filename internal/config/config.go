@@ -35,6 +35,7 @@ type Config struct {
 	Socket         string             `toml:"socket"`
 	SidebarWidth   int                `toml:"sidebar_width"`
 	RightbarWidth  int                `toml:"rightbar_width"`
+	ChatDir        string             `toml:"chat_dir"`
 	Prune          []string           `toml:"prune"`
 	Windows        []Window           `toml:"windows"`
 	DefaultAccount string             `toml:"default_account"`
@@ -157,6 +158,10 @@ func (c *Config) applyDefaults(noFile bool) {
 	if c.RightbarWidth == 0 {
 		c.RightbarWidth = 40
 	}
+	if c.ChatDir == "" {
+		c.ChatDir = "~/chats"
+	}
+	c.ChatDir = Expand(c.ChatDir)
 	if c.Prune == nil {
 		c.Prune = defaultPrune
 	}

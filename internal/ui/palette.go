@@ -1,0 +1,672 @@
+package ui
+
+import (
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"orchard/internal/config"
+	"orchard/internal/git"
+	"orchard/internal/launch"
+	"orchard/internal/status"
+	"orchard/internal/tmux"
+	"orchard/internal/workspace"
+)
+
+// Palette is the Ctrl+P popup: fuzzy search over sessions and worktrees, a
+// quick "new chat" with the typed text, and commands after a leading ">".
+// It runs in a tmux popup on the outer server and exits once an action ran.
+type Palette struct {
+	cfg *config.Config
+	srv tmux.Server
+
+	repos    []git.Repo
+	sessions map[string]bool
+	states   map[string]status.State
+	paths    map[string]string // session → start directory
+	current  string
+
+	query          string
+	cursor, offset int
+	width, height  int
+
+	ask     string // label of the text asked before an action runs
+	input   string
+	onInput func(string) tea.Cmd
+	prompt  string // confirmation question
+	onYes   func() tea.Cmd
+	msg     string
+
+	// A sub-list picked from before an action runs (e.g. the repo of a new
+	// worktree); esc goes back to the commands.
+	sub      []paletteItem
+	subLabel string
+}
+
+type paletteItem struct {
+	name    string
+	detail  string // second column: branch, or the chat text
+	hint    string
+	glyph   string
+	section string // header drawn above the item in the unfiltered list
+	running bool
+	style   lipgloss.Style // of the name (and glyph, for commands)
+	act     func() tea.Cmd
+	pos     []int // matched rune positions in matchText
+	score   int
+}
+
+func (it paletteItem) matchText() string {
+	if it.detail == "" {
+		return it.name
+	}
+	return it.name + " " + it.detail
+}
+
+type paletteSnapshot struct {
+	sessions map[string]bool
+	states   map[string]status.State
+	paths    map[string]string
+	current  string
+}
+
+func RunPalette(cfg *config.Config) error {
+	p := &Palette{cfg: cfg, srv: tmux.Server{Socket: cfg.Socket}, sessions: map[string]bool{}}
+	_, err := tea.NewProgram(p, tea.WithAltScreen()).Run()
+	return err
+}
+
+func (p *Palette) Init() tea.Cmd {
+	srv, roots, prune := p.srv, p.cfg.Roots, p.cfg.Prune
+	return tea.Batch(
+		func() tea.Msg {
+			snap := paletteSnapshot{sessions: srv.Sessions(), states: status.ReadAll(), paths: srv.SessionPaths()}
+			if tty := innerClient(); tty != "" {
+				snap.current = srv.ClientSession(tty)
+			}
+			return snap
+		},
+		func() tea.Msg { return reposMsg(git.Scan(roots, prune)) },
+	)
+}
+
+func (p *Palette) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		p.width, p.height = msg.Width, msg.Height
+	case paletteSnapshot:
+		p.sessions, p.states, p.paths, p.current = msg.sessions, msg.states, msg.paths, msg.current
+	case reposMsg:
+		p.repos = msg
+	case doneMsg:
+		if msg.err != nil {
+			first, _, _ := strings.Cut(msg.err.Error(), "\n")
+			p.msg = "error: " + strings.TrimPrefix(first, "fatal: ")
+			return p, nil
+		}
+		return p, tea.Quit
+	case tea.KeyMsg:
+		return p, p.key(msg)
+	}
+	return p, nil
+}
+
+func (p *Palette) key(k tea.KeyMsg) tea.Cmd {
+	switch {
+	case p.onYes != nil:
+		yes := p.onYes
+		p.onYes, p.prompt = nil, ""
+		if k.String() == "y" {
+			return yes()
+		}
+		return nil
+	case p.onInput != nil:
+		switch k.Type {
+		case tea.KeyEnter:
+			submit := p.onInput
+			p.onInput = nil
+			return submit(strings.TrimSpace(p.input))
+		case tea.KeyEsc:
+			p.onInput = nil
+		case tea.KeyBackspace:
+			p.input = dropLast(p.input)
+		case tea.KeyRunes, tea.KeySpace:
+			p.input += string(k.Runes)
+		}
+		return nil
+	}
+
+	items := p.items()
+	switch k.String() {
+	// The popup also receives the Ctrl+P that opened it, so it can't close
+	// the palette.
+	case "esc":
+		if p.sub != nil {
+			p.sub, p.query, p.cursor = nil, ">", 0
+			return nil
+		}
+		return tea.Quit
+	case "ctrl+c":
+		return tea.Quit
+	case "ctrl+p":
+	case "enter":
+		if p.cursor < len(items) {
+			p.msg = ""
+			return items[p.cursor].act()
+		}
+	case "up", "ctrl+k", "shift+tab":
+		p.cursor--
+	case "down", "ctrl+j", "tab":
+		p.cursor++
+	case "pgup":
+		p.cursor -= p.listHeight()
+	case "pgdown":
+		p.cursor += p.listHeight()
+	case "backspace":
+		p.query = dropLast(p.query)
+		p.cursor = 0
+	case "ctrl+u":
+		p.query, p.cursor = "", 0
+	default:
+		if k.Type == tea.KeyRunes || k.Type == tea.KeySpace {
+			p.query += string(k.Runes)
+			p.cursor = 0
+		}
+	}
+	p.cursor = min(max(p.cursor, 0), max(len(p.items())-1, 0))
+	return nil
+}
+
+// askFor shows an input line (prefilled with initial) and runs submit with
+// the answer.
+func (p *Palette) askFor(label, initial string, submit func(string) tea.Cmd) tea.Cmd {
+	p.ask, p.input, p.onInput = label, initial, submit
+	return nil
+}
+
+func (p *Palette) confirm(prompt string, onYes func() tea.Cmd) tea.Cmd {
+	p.prompt, p.onYes = prompt, onYes
+	return nil
+}
+
+// items are the matches for the query, best first. Without ">" they are
+// sessions and worktrees plus a new chat with the typed text (first when the
+// text reads like a sentence or nothing else matches); with ">" the commands.
+func (p *Palette) items() []paletteItem {
+	query, commands := strings.CutPrefix(p.query, ">")
+	var all []paletteItem
+	switch {
+	case p.sub != nil:
+		all, query, commands = p.sub, p.query, true
+	case commands:
+		all = p.commands()
+	default:
+		all = p.targets()
+	}
+	query = strings.TrimSpace(query)
+	var out []paletteItem
+	for _, it := range all {
+		if query != "" {
+			var ok bool
+			if it.score, it.pos, ok = fuzzy(query, it.matchText()); !ok {
+				continue
+			}
+			if it.running {
+				it.score += 30
+			}
+			it.section = ""
+		}
+		out = append(out, it)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].score > out[j].score })
+	if commands || query == "" {
+		return out
+	}
+	chat := paletteItem{
+		name:  "Ask Claude",
+		glyph: focusStyle.Render("✦"),
+		hint:  "→ " + workspace.ChatName(query) + " in " + tildePath(p.cfg.ChatDir),
+		act:   func() tea.Cmd { return p.chat(p.cfg.ChatDir, query) },
+	}
+	chat.detail = query
+	if strings.Contains(query, " ") || len(out) == 0 {
+		return append([]paletteItem{chat}, out...)
+	}
+	return append(out, chat)
+}
+
+// targets: running sessions (the current one last), then every other
+// worktree.
+func (p *Palette) targets() []paletteItem {
+	var running, current, idle []paletteItem
+	known := map[string]bool{}
+	add := func(name string, it paletteItem) {
+		it.glyph = stateGlyph(p.sessions[name], p.states[status.Key(p.cfg.Socket, name)])
+		it.running = p.sessions[name]
+		switch {
+		case name == p.current:
+			it.hint = "current"
+			current = append(current, it)
+		case p.sessions[name]:
+			running = append(running, it)
+		default:
+			idle = append(idle, it)
+		}
+	}
+	for _, repo := range p.repos {
+		for _, wt := range repo.Worktrees {
+			name := tmux.SessionName(repo.Name, wt)
+			known[name] = true
+			it := paletteItem{name: repo.Name, detail: wt.Label()}
+			if wt.Missing {
+				it.hint = "create worktree"
+				it.act = func() tea.Cmd { return p.addWorktree(repo, wt.Branch) }
+			} else {
+				it.act = func() tea.Cmd { return openWorktree(p.cfg, p.srv, repo, wt) }
+			}
+			add(name, it)
+		}
+	}
+	var loose []string
+	for name := range p.sessions {
+		if !known[name] {
+			loose = append(loose, name)
+		}
+	}
+	sort.Strings(loose)
+	for _, name := range loose {
+		add(name, paletteItem{name: name, act: func() tea.Cmd { return p.switchTo(name) }})
+	}
+	sessions := append(running, current...)
+	if len(sessions) > 0 {
+		sessions[0].section = "Sessions"
+	}
+	if len(idle) > 0 {
+		idle[0].section = "Worktrees"
+	}
+	return append(sessions, idle...)
+}
+
+func (p *Palette) commands() []paletteItem {
+	cmd := func(text string, act func() tea.Cmd) paletteItem {
+		return paletteItem{name: text, glyph: dimStyle.Render("›"), act: act}
+	}
+	styled := func(style lipgloss.Style) func(string, func() tea.Cmd) paletteItem {
+		return func(text string, act func() tea.Cmd) paletteItem {
+			return paletteItem{name: text, glyph: style.Render("›"), style: style, act: act}
+		}
+	}
+	create, destroy := styled(primaryStyle), styled(dangerStyle)
+	chatIn := func(dir string) tea.Cmd {
+		return p.askFor("message", "", func(text string) tea.Cmd { return p.chat(dir, text) })
+	}
+	items := []paletteItem{create("New chat", func() tea.Cmd { return chatIn(p.cfg.ChatDir) })}
+	if dir := p.paths[p.current]; dir != "" {
+		items = append(items, create("New chat here ("+tildePath(dir)+")", func() tea.Cmd { return chatIn(dir) }))
+	}
+	items = append(items,
+		create("New chat in folder…", func() tea.Cmd {
+			return p.askFor("folder", "~/", func(input string) tea.Cmd {
+				dir, err := existingDir(input)
+				if err != nil {
+					p.msg = "error: " + err.Error()
+					return nil
+				}
+				return chatIn(dir)
+			})
+		}),
+	)
+	newWorktree := func(repo git.Repo) tea.Cmd {
+		return p.askFor("branch in "+repo.Name, "", func(branch string) tea.Cmd { return p.addWorktree(repo, branch) })
+	}
+	if repo, ok := p.currentRepo(); ok {
+		items = append(items, create("New worktree here ("+repo.Name+")", func() tea.Cmd { return newWorktree(repo) }))
+	}
+	items = append(items, create("New worktree in repo…", func() tea.Cmd {
+		var repos []paletteItem
+		for _, repo := range p.repos {
+			repos = append(repos, paletteItem{name: repo.Name, glyph: dimStyle.Render("›"),
+				act: func() tea.Cmd { return newWorktree(repo) }})
+		}
+		return p.pick("repo", repos)
+	}))
+	kill := func(name string) tea.Cmd {
+		return p.confirm("kill "+name+"?", func() tea.Cmd { return killSession(p.srv, name) })
+	}
+	if p.sessions[p.current] {
+		items = append(items, destroy("Kill current session ("+p.current+")", func() tea.Cmd { return kill(p.current) }))
+	}
+	items = append(items, destroy("Kill session…", func() tea.Cmd {
+		var names []string
+		for name := range p.sessions {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		var sessions []paletteItem
+		for _, name := range names {
+			sessions = append(sessions, paletteItem{name: name,
+				glyph: stateGlyph(true, p.states[status.Key(p.cfg.Socket, name)]),
+				act:   func() tea.Cmd { return kill(name) }})
+		}
+		return p.pick("kill", sessions)
+	}))
+	focus := func(role, key string) func() tea.Cmd {
+		return func() tea.Cmd {
+			return func() tea.Msg {
+				if !tmux.FocusRole(role, key) {
+					return doneMsg{err: fmt.Errorf("no %s pane", role)}
+				}
+				_ = launch.RestoreWidth(p.cfg)
+				return doneMsg{}
+			}
+		}
+	}
+	return append(items,
+		cmd("Focus sessions [1]", focus("sidebar", "1")),
+		cmd("Focus repos [2]", focus("sidebar", "2")),
+		cmd("Focus pull requests [3]", focus("rightbar", "3")),
+		cmd("Focus ports [4]", focus("rightbar", "4")),
+		destroy("Quit orchard", func() tea.Cmd {
+			return p.confirm("quit orchard (sessions keep running)?", func() tea.Cmd { return quit() })
+		}),
+	)
+}
+
+// pick shows items as a searchable sub-list headed by label; picking one
+// leaves the sub-list and runs its action.
+func (p *Palette) pick(label string, items []paletteItem) tea.Cmd {
+	for i, it := range items {
+		act := it.act
+		items[i].act = func() tea.Cmd {
+			p.sub = nil
+			return act()
+		}
+	}
+	p.sub, p.subLabel, p.query, p.cursor = items, label, "", 0
+	return nil
+}
+
+// currentRepo is the repo whose worktree the current session shows.
+func (p *Palette) currentRepo() (git.Repo, bool) {
+	for _, repo := range p.repos {
+		for _, wt := range repo.Worktrees {
+			if tmux.SessionName(repo.Name, wt) == p.current {
+				return repo, true
+			}
+		}
+	}
+	return git.Repo{}, false
+}
+
+// chat opens a new session outside repos in dir with Claude started on text
+// (or idle when text is empty), named after the text's first words, or chat,
+// chat-2, … without text. With text, `orchard chat-name` then renames it to
+// what Haiku calls it.
+func (p *Palette) chat(dir, text string) tea.Cmd {
+	taken := map[string]bool{}
+	for name := range p.sessions {
+		taken[name] = true
+	}
+	for _, repo := range p.repos {
+		for _, wt := range repo.Worktrees {
+			taken[tmux.SessionName(repo.Name, wt)] = true
+		}
+	}
+	name := workspace.FreeName(workspace.ChatName(text), taken)
+	claude := "claude"
+	if text != "" {
+		claude += " " + workspace.ShellQuote(text)
+	}
+	cfg, srv := p.cfg, p.srv
+	return func() tea.Msg {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return doneMsg{err: err}
+		}
+		if _, err := workspace.EnsureAt(cfg, srv, name, dir, dir, claude); err != nil {
+			return doneMsg{err: err}
+		}
+		if text != "" {
+			workspace.Detach("chat-name", name, dir, text)
+		}
+		return switchWork(srv, name)
+	}
+}
+
+func (p *Palette) addWorktree(repo git.Repo, branch string) tea.Cmd {
+	if branch == "" {
+		return nil
+	}
+	p.msg = "adding " + branch + "…"
+	cfg, srv := p.cfg, p.srv
+	return func() tea.Msg {
+		path, setupErr := workspace.AddWorktree(cfg, repo, branch)
+		if path == "" {
+			return doneMsg{err: setupErr}
+		}
+		d := openWorktree(cfg, srv, repo, git.Worktree{Path: path, Branch: branch})().(doneMsg)
+		if d.err == nil {
+			d.err = setupErr
+		}
+		return d
+	}
+}
+
+func (p *Palette) switchTo(name string) tea.Cmd {
+	srv := p.srv
+	return func() tea.Msg { return switchWork(srv, name) }
+}
+
+func homeDir() string {
+	home, _ := os.UserHomeDir()
+	return home
+}
+
+func tildePath(path string) string {
+	if home := homeDir(); home != "" && strings.HasPrefix(path, home) {
+		return "~" + strings.TrimPrefix(path, home)
+	}
+	return path
+}
+
+// fuzzy matches query's runes in order within text, ignoring case and spaces
+// in the query. Consecutive runs and word starts score higher; long texts
+// score a little lower so tighter matches win.
+func fuzzy(query, text string) (score int, pos []int, ok bool) {
+	q := []rune(strings.ToLower(strings.ReplaceAll(query, " ", "")))
+	t := []rune(strings.ToLower(text))
+	if len(q) == 0 {
+		return 0, nil, true
+	}
+	qi, prev := 0, -2
+	for i, r := range t {
+		if r != q[qi] {
+			continue
+		}
+		score++
+		if i == prev+1 {
+			score += 4
+		}
+		if i == 0 || strings.ContainsRune(" /-_.", t[i-1]) {
+			score += 3
+		}
+		pos, prev = append(pos, i), i
+		if qi++; qi == len(q) {
+			return score*10 - len(t), pos, true
+		}
+	}
+	return 0, nil, false
+}
+
+var (
+	primaryStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("4"))
+	dangerStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
+	matchStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true)
+	detailStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
+	sectionStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("8")).Bold(true)
+	pointerStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("4")).Bold(true)
+)
+
+// listHeight is the number of list lines: borders, the query line, its rule
+// and the footer take five.
+func (p *Palette) listHeight() int { return max(p.height-5, 1) }
+
+// View: the query line and a rule, the list, then a key hint line, all in
+// one box.
+func (p *Palette) View() string {
+	if p.width == 0 {
+		return ""
+	}
+	w := p.width - 4 // borders and a space of padding on each side
+	h := p.listHeight()
+	var lines []string
+	switch {
+	case p.onYes != nil:
+		lines = append(lines, waitingStyle.Render(truncate(p.prompt+" y/N", w)))
+	case p.onInput != nil:
+		lines = append(lines, focusStyle.Render(p.ask+" ")+p.input+"█")
+	default:
+		prefix := pointerStyle.Render("❯ ")
+		if p.sub != nil {
+			prefix = focusStyle.Render(p.subLabel+" ") + prefix
+		}
+		lines = append(lines, prefix+p.query+"█")
+	}
+	lines = append(lines, dimStyle.Render(strings.Repeat("─", w)))
+
+	items := p.items()
+	var list []string
+	if p.onYes == nil && p.onInput == nil {
+		list = p.renderList(items, w, h)
+	}
+	for len(list) < h {
+		list = append(list, "")
+	}
+	lines = append(lines, list...)
+
+	footer := "↑↓ move · enter open · > commands · esc close"
+	if p.sub != nil {
+		footer = "↑↓ move · enter pick · esc back"
+	}
+	switch {
+	case p.onInput != nil:
+		footer = "enter ok · esc back"
+	case p.onYes != nil:
+		footer = "y yes · any other key no"
+	}
+	count := ""
+	if p.onYes == nil && p.onInput == nil {
+		count = fmt.Sprintf("%d/%d", min(p.cursor+1, len(items)), len(items))
+	}
+	if p.msg != "" {
+		footer = p.msg
+	}
+	lines = append(lines, fill(dimStyle.Render(truncate(footer, w-len(count)-1)), dimStyle.Render(count), w, noCursor))
+
+	for i, l := range lines {
+		lines[i] = " " + l
+	}
+	return box(" orchard ", lines, p.width, p.height, true, 0, 0)
+}
+
+// renderList draws the items that fit in h lines around the cursor, with
+// section headers, the name column aligned to the widest name shown.
+func (p *Palette) renderList(items []paletteItem, w, h int) []string {
+	if len(items) == 0 {
+		return []string{dimStyle.Render("no matches")}
+	}
+	p.cursor = min(p.cursor, len(items)-1)
+	// Headers take lines too: count them when keeping the cursor in view.
+	lineOf := make([]int, len(items))
+	n := 0
+	for i, it := range items {
+		if it.section != "" {
+			n++
+		}
+		lineOf[i] = n
+		n++
+	}
+	first := lineOf[p.cursor]
+	if items[p.cursor].section != "" {
+		first--
+	}
+	if first < p.offset {
+		p.offset = first
+	}
+	if lineOf[p.cursor] >= p.offset+h {
+		p.offset = lineOf[p.cursor] - h + 1
+	}
+	p.offset = max(min(p.offset, n-h), 0)
+
+	nameW := 0
+	for i, it := range items {
+		if lineOf[i] >= p.offset && lineOf[i] < p.offset+h && it.detail != "" {
+			nameW = max(nameW, lipgloss.Width(it.name))
+		}
+	}
+	nameW = min(nameW, w*2/5)
+
+	var out []string
+	for i, it := range items {
+		if it.section != "" && lineOf[i]-1 >= p.offset && lineOf[i]-1 < p.offset+h {
+			out = append(out, sectionStyle.Render(strings.ToUpper(it.section)))
+		}
+		if lineOf[i] >= p.offset && lineOf[i] < p.offset+h {
+			out = append(out, p.renderItem(it, i == p.cursor, nameW, w))
+		}
+	}
+	return out
+}
+
+func (p *Palette) renderItem(it paletteItem, selected bool, nameW, w int) string {
+	pointer := "  "
+	if selected {
+		pointer = pointerStyle.Render("▌ ")
+	}
+	glyph := it.glyph
+	if glyph == "" {
+		glyph = " "
+	}
+	right := ""
+	if it.hint != "" {
+		right = dimStyle.Render(it.hint)
+	}
+	matched := map[int]bool{}
+	for _, i := range it.pos {
+		matched[i] = true
+	}
+	room := w - 4 - lipgloss.Width(right) - 1
+	width := room
+	if it.detail != "" {
+		width = nameW
+	}
+	name := highlightRunes(truncate(it.name, width), 0, matched, selected, it.style)
+	left := pointer + glyph + " " + name
+	if it.detail != "" {
+		left += strings.Repeat(" ", max(nameW-lipgloss.Width(it.name), 0)+2)
+		detail := truncate(it.detail, max(room-nameW-2, 0))
+		left += highlightRunes(detail, len([]rune(it.name))+1, matched, selected, detailStyle)
+	}
+	return fill(left, right, w, noCursor)
+}
+
+// highlightRunes renders s (which starts at rune offset off of the matched
+// text) in style, with matched runes in matchStyle and everything bold on the
+// selected row.
+func highlightRunes(s string, off int, matched map[int]bool, selected bool, style lipgloss.Style) string {
+	if selected {
+		style = style.Bold(true)
+	}
+	var b strings.Builder
+	for i, r := range []rune(s) {
+		if matched[off+i] {
+			b.WriteString(matchStyle.Render(string(r)))
+		} else {
+			b.WriteString(style.Render(string(r)))
+		}
+	}
+	return b.String()
+}

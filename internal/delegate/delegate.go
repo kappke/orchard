@@ -103,7 +103,7 @@ func (o *Orchard) Spawn(opts SpawnOpts) error {
 	if err != nil {
 		return err
 	}
-	cmd := "claude \"$(cat " + shellQuote(briefPath) + ")\""
+	cmd := "claude \"$(cat " + workspace.ShellQuote(briefPath) + ")\""
 	if _, err := workspace.EnsureAt(o.Cfg, o.Srv, t.session, t.dir, t.accountPath, cmd); err != nil {
 		return err
 	}
@@ -334,8 +334,4 @@ func firstLine(s string) string {
 		line = line[:117] + "…"
 	}
 	return line
-}
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

@@ -7,6 +7,8 @@ editor = "nvim"              # defaults to $EDITOR
 socket = "work"              # inner tmux server: tmux -L work
 sidebar_width = 30           # starting width; resizing (`<` `>` or mouse drag) is remembered in ~/.local/state/orchard/sidebar-width
 rightbar_width = 40          # right pane with open PRs and listening ports
+chat_dir = "~/chats"         # where Ctrl+P's "New chat" opens Claude (created when missing).
+                             # Not ~: Claude Code never remembers trusting the home folder.
 
 # Folder names never descended into while scanning (repos with these names
 # are still found). Omit to use the built-in list.

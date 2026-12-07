@@ -138,7 +138,7 @@ type outerPane struct{ id, tty, role string }
 // outerPanes lists the panes of the outer window this process runs in (via
 // $TMUX).
 func outerPanes() []outerPane {
-	pane := os.Getenv("TMUX_PANE")
+	pane := currentPane()
 	if os.Getenv("TMUX") == "" || pane == "" {
 		return nil
 	}
@@ -154,6 +154,19 @@ func outerPanes() []outerPane {
 		}
 	}
 	return panes
+}
+
+// currentPane is $TMUX_PANE, or in a popup (which has none) the active pane
+// of the client's window.
+func currentPane() string {
+	if pane := os.Getenv("TMUX_PANE"); pane != "" {
+		return pane
+	}
+	if os.Getenv("TMUX") == "" {
+		return ""
+	}
+	out, _ := exec.Command("tmux", "display-message", "-p", "#{pane_id}").Output()
+	return strings.TrimSpace(string(out))
 }
 
 // WorkPanes returns pane id → tty of the inner-client panes.

@@ -95,3 +95,8 @@ func WorktreeForBranch(repo git.Repo, branch string) (git.Worktree, bool) {
 	}
 	return git.Worktree{}, false
 }
+
+// ShellQuote quotes s as one word for sh.
+func ShellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

@@ -577,7 +577,11 @@ func (m *Model) promptKey(k tea.KeyMsg, submit func(string) tea.Cmd) tea.Cmd {
 }
 
 func (m *Model) open(repo git.Repo, wt git.Worktree) tea.Cmd {
-	cfg, srv := m.cfg, m.srv
+	return openWorktree(m.cfg, m.srv, repo, wt)
+}
+
+// openWorktree creates wt's session when needed and shows it in the work pane.
+func openWorktree(cfg *config.Config, srv tmux.Server, repo git.Repo, wt git.Worktree) tea.Cmd {
 	return func() tea.Msg {
 		name, _, err := workspace.Ensure(cfg, srv, repo, wt, "")
 		if err != nil {
@@ -607,19 +611,26 @@ func switchWork(srv tmux.Server, name string) doneMsg {
 // askSessionName checks the folder for a new session and asks for its name,
 // suggesting the folder's.
 func (m *Model) askSessionName(input string) tea.Cmd {
-	dir, err := filepath.Abs(config.Expand(input))
-	if err == nil {
-		var info os.FileInfo
-		if info, err = os.Stat(dir); err == nil && !info.IsDir() {
-			err = fmt.Errorf("%s is not a directory", input)
-		}
-	}
+	dir, err := existingDir(input)
 	if err != nil {
 		m.msg = "error: " + err.Error()
 		return nil
 	}
 	m.mode, m.target, m.input = sessionName, dir, tmux.SanitizeName(filepath.Base(dir))
 	return nil
+}
+
+// existingDir expands ~ in input and checks that it is a directory.
+func existingDir(input string) (string, error) {
+	dir, err := filepath.Abs(config.Expand(input))
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(dir)
+	if err == nil && !info.IsDir() {
+		err = fmt.Errorf("%s is not a directory", input)
+	}
+	return dir, err
 }
 
 // newSession opens a session outside any repo in dir with the configured
@@ -655,16 +666,9 @@ func (m *Model) rename(from, to string) tea.Cmd {
 		m.msg = "error: " + to + " is a repo session name"
 		return nil
 	}
-	srv, socket := m.srv, m.cfg.Socket
+	srv := m.srv
 	return func() tea.Msg {
-		if err := srv.Rename(from, to); err != nil {
-			return doneMsg{err: err}
-		}
-		fromKey, toKey := status.Key(socket, from), status.Key(socket, to)
-		err := status.Rename(fromKey, toKey)
-		if ierr := inbox.Rename(fromKey, toKey); err == nil {
-			err = ierr
-		}
+		err := workspace.RenameSession(srv, from, to)
 		return doneMsg{msg: "renamed " + from + " → " + to, err: err}
 	}
 }
@@ -862,8 +866,10 @@ func (m *Model) cycle(forward bool) tea.Cmd {
 	}
 }
 
-func (m *Model) kill(name string) tea.Cmd {
-	srv, key := m.srv, status.Key(m.cfg.Socket, name)
+func (m *Model) kill(name string) tea.Cmd { return killSession(m.srv, name) }
+
+func killSession(srv tmux.Server, name string) tea.Cmd {
+	key := status.Key(srv.Socket, name)
 	return func() tea.Msg {
 		err := srv.Kill(name)
 		status.Remove(key)
@@ -1137,10 +1143,14 @@ func (m *Model) repoHasSession(r git.Repo) bool {
 
 // glyph: ● working, ! waiting, ○ session idle, blank = no session.
 func (m *Model) glyph(name string) string {
-	if !m.sessions[name] {
+	return stateGlyph(m.sessions[name], m.states[status.Key(m.cfg.Socket, name)])
+}
+
+func stateGlyph(running bool, st status.State) string {
+	if !running {
 		return " "
 	}
-	switch m.states[status.Key(m.cfg.Socket, name)].State {
+	switch st.State {
 	case status.Working:
 		return workingStyle.Render("●")
 	case status.Waiting:
@@ -1212,6 +1222,7 @@ a      show all (tree) / picked
 r      rescan
 q / Q  quit orchard (sessions keep running)
 tab    next panel: 1 → 2 → session → 3 → 4 (shift: back)
+Ctrl+P jump / new chat / > commands
 Alt+B  focus / hide sidebar
 Alt+S  same as Alt+B
 

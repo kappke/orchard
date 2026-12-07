@@ -49,6 +49,7 @@ orchard                      # from a plain terminal (not inside tmux)
 | `<` / `>` | make the sidebar narrower / wider (or drag the border with the mouse) |
 | **`Alt+↑`** / **`Alt+↓`** | switch to the previous / next running session, in sidebar order. Works from the session pane too, and doesn't move focus |
 | **`Alt+B`** / **`Alt+S`** | in a session: focus the sidebar · in the sidebar: hide it · hidden: show and focus it |
+| **`Ctrl+P`** | popup from any pane: fuzzy-jump to a session or worktree; type a question and pick *New chat* to start Claude on it in `chat_dir` (default `~/chats`: Claude Code never remembers trusting `~`); a leading `>` lists commands: *New chat* (in `chat_dir`), *New chat here* (the current session's folder), *New chat in folder…* (each chat opens named after its first words, and Haiku renames it to a short topic a few seconds later; `chat`, `chat-2`, … without a prompt), new worktree (here or pick a repo), kill the current session or pick one, focus a panel, quit |
 | **`Tab`** / **`Shift+Tab`** | next / previous panel from any pane: `[1]` → `[2]` → session → `[3]` → `[4]`. Apps in sessions never receive Tab |
 
 ## Picking projects
@@ -63,7 +64,7 @@ Clicking a pane with the mouse also moves focus.
 
 ## How it works
 
-- **Two tmux servers.** The outer server (`tmux -L orchard`) holds three panes: `orchard ui`, `tmux -L work attach` and `orchard rightbar` (open PRs of the current session's tree via `gh`, and the ports each session's processes listen on). It has no prefix and no status bar, so every key except `Alt+B` reaches the inner tmux. The inner server loads your normal `~/.config/tmux/tmux.conf` (prefix `C-k`).
+- **Two tmux servers.** The outer server (`tmux -L orchard`) holds three panes: `orchard ui`, `tmux -L work attach` and `orchard rightbar` (open PRs of the current session's tree via `gh`, and the ports each session's processes listen on). It has no prefix and no status bar, so every key except `Alt+B`, `Tab` and `Ctrl+P` reaches the inner tmux. The inner server loads your normal `~/.config/tmux/tmux.conf` (prefix `C-k`).
 - **Sessions.** The main worktree's session is named `repo`; a linked worktree's is `repo/<dir>`. `.`, `:` and whitespace become `_`. Each new session gets windows `ai` (`claude`), `term` and `code` (`nvim .`), with `CLAUDE_CONFIG_DIR` set for the session.
 - **Worktrees** created with `w` go to `<repo>.worktrees/<branch>` next to the repo (a `/` in the branch name becomes `-`). `[[setup]]` blocks in the config prepare them: copy files like `.env` from the main checkout, symlink paths, and run a command such as `bun install --frozen-lockfile` (see `config.example.toml`). A failing step is shown, but the session still opens.
 - **Refresh.** Sessions and status refresh every 2s. Worktree lists of the repos on screen refresh every 10s, so ones made in a terminal show up on their own. A session matching no known worktree (a fresh spawn) re-lists every repo right away. New repos still need `r`.

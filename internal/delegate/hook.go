@@ -3,27 +3,18 @@ package delegate
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
-	"syscall"
 
 	"orchard/internal/inbox"
 	"orchard/internal/notify"
 	"orchard/internal/status"
 	"orchard/internal/tmux"
+	"orchard/internal/workspace"
 )
 
 // reapLater runs `orchard routine reap` detached: the session can't be
 // killed from inside this hook, which runs in it.
 func reapLater(key, pane string) {
-	exe, err := os.Executable()
-	if err != nil {
-		return
-	}
-	cmd := exec.Command(exe, "routine", "reap", key, pane)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if cmd.Start() == nil {
-		_ = cmd.Process.Release()
-	}
+	workspace.Detach("routine", "reap", key, pane)
 }
 
 // Hook handles `orchard hook <event>` from Claude Code and returns what to
