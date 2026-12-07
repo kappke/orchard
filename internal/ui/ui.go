@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -926,13 +927,22 @@ func (m *Model) cycle(forward bool) tea.Cmd {
 
 func (m *Model) kill(name string) tea.Cmd { return killSession(m.srv, name) }
 
-func killSession(srv tmux.Server, name string) tea.Cmd {
-	key := status.Key(srv.Socket, name)
+func killSession(srv tmux.Server, name string) tea.Cmd { return killSessions(srv, name) }
+
+// killSessions kills the sessions in order, with their state and inbox, as
+// one command so the caller sees a single result.
+func killSessions(srv tmux.Server, names ...string) tea.Cmd {
 	return func() tea.Msg {
-		err := srv.Kill(name)
-		status.Remove(key)
-		inbox.Forget(key)
-		return doneMsg{msg: "killed " + name, err: err}
+		var errs []error
+		for _, name := range names {
+			key := status.Key(srv.Socket, name)
+			if err := srv.Kill(name); err != nil {
+				errs = append(errs, err)
+			}
+			status.Remove(key)
+			inbox.Forget(key)
+		}
+		return doneMsg{msg: "killed " + strings.Join(names, ", "), err: errors.Join(errs...)}
 	}
 }
 

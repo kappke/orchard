@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -28,6 +29,7 @@ type Palette struct {
 	sessions map[string]bool
 	states   map[string]status.State
 	paths    map[string]string // session → start directory
+	parents  map[string]string
 	current  string
 
 	query          string
@@ -80,6 +82,7 @@ type paletteSnapshot struct {
 	sessions map[string]bool
 	states   map[string]status.State
 	paths    map[string]string
+	parents  map[string]string // spawned session → session that spawned it
 	current  string
 }
 
@@ -94,6 +97,7 @@ func (p *Palette) Init() tea.Cmd {
 	return tea.Batch(
 		func() tea.Msg {
 			snap := paletteSnapshot{sessions: srv.Sessions(), states: status.ReadAll(), paths: srv.SessionPaths()}
+			snap.parents, _ = loadInbox(srv, snap.sessions)
 			if tty := innerClient(); tty != "" {
 				snap.current = srv.ClientSession(tty)
 			}
@@ -109,6 +113,7 @@ func (p *Palette) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		p.width, p.height = msg.Width, msg.Height
 	case paletteSnapshot:
 		p.sessions, p.states, p.paths, p.current = msg.sessions, msg.states, msg.paths, msg.current
+		p.parents = msg.parents
 	case reposMsg:
 		p.repos = msg
 	case doneMsg:
@@ -402,6 +407,19 @@ func (p *Palette) commands() []paletteItem {
 	}
 	if p.sessions[p.current] {
 		items = append(items, destroy("Kill current session ("+p.current+")", func() tea.Cmd { return kill(p.current) }))
+	}
+	// The tree of the current session: the session that spawned the rest,
+	// first, then everything spawned from it.
+	if tree, _ := sessionTree(p.current, p.sessions, p.parents); len(tree) > 1 {
+		label := fmt.Sprintf("Kill session tree (%s + %d spawned)", tree[0], len(tree)-1)
+		items = append(items, destroy(label, func() tea.Cmd {
+			return p.confirm(fmt.Sprintf("kill %d sessions: %s?", len(tree), strings.Join(tree, ", ")), func() tea.Cmd {
+				// Spawned ones first, so the root goes last.
+				order := slices.Clone(tree)
+				slices.Reverse(order)
+				return killSessions(p.srv, order...)
+			})
+		}))
 	}
 	items = append(items, destroy("Kill session…", func() tea.Cmd {
 		var names []string
