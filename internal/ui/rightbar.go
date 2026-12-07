@@ -87,12 +87,14 @@ type Rightbar struct {
 	cursor, offset [2]int
 	blurred        bool
 	width, height  int
+	regions        []region // panel boxes as last drawn, for clicks
+	hover          pointer  // row under the mouse
 	msg            string
 }
 
 func RunRightbar(cfg *config.Config) error {
-	m := &Rightbar{cfg: cfg, srv: tmux.Server{Socket: cfg.Socket}, prs: loadPRCache()}
-	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithReportFocus()).Run()
+	m := &Rightbar{cfg: cfg, srv: tmux.Server{Socket: cfg.Socket}, prs: loadPRCache(), hover: noPointer}
+	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithReportFocus(), tea.WithMouseAllMotion()).Run()
 	return err
 }
 
@@ -142,7 +144,7 @@ func (m *Rightbar) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.FocusMsg:
 		m.blurred = false
 	case tea.BlurMsg:
-		m.blurred = true
+		m.blurred, m.hover = true, noPointer
 	case currentMsg:
 		next := after(currentEvery, m.loadCurrent)
 		if string(msg) == m.current {
@@ -168,9 +170,48 @@ func (m *Rightbar) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.msg = "error: " + msg.err.Error()
 		}
 	case tea.KeyMsg:
+		m.hover = noPointer
 		return m, m.key(msg)
+	case tea.MouseMsg:
+		return m, m.mouse(msg)
 	}
 	return m, nil
+}
+
+// mouse: the wheel moves the cursor of the panel under the pointer; a click
+// focuses that panel and selects the row, and a click on the selected row
+// opens it.
+func (m *Rightbar) mouse(msg tea.MouseMsg) tea.Cmd {
+	panel, row, ok := hit(m.regions, msg.Y)
+	if msg.Action == tea.MouseActionMotion {
+		m.hover = noPointer
+		if ok && row >= 0 {
+			m.hover = pointer{panel, m.offset[panel] + row}
+		}
+		return nil
+	}
+	if !ok || msg.Action != tea.MouseActionPress {
+		return nil
+	}
+	m.panel = panel
+	switch msg.Button {
+	case tea.MouseButtonWheelUp:
+		return m.key(tea.KeyMsg{Type: tea.KeyUp})
+	case tea.MouseButtonWheelDown:
+		return m.key(tea.KeyMsg{Type: tea.KeyDown})
+	case tea.MouseButtonLeft:
+	default:
+		return nil
+	}
+	i := m.offset[panel] + row
+	if row < 0 || i >= len(m.items(panel)) {
+		return nil
+	}
+	if m.cursor[panel] == i {
+		return m.key(tea.KeyMsg{Type: tea.KeyEnter})
+	}
+	m.cursor[panel] = i
+	return nil
 }
 
 func (m *Rightbar) retree() tea.Cmd {
@@ -447,6 +488,7 @@ func (m *Rightbar) View() string {
 			prHeight = 0
 		}
 	}
+	m.regions = layout(region{prPanel, 0, prHeight}, region{portsPanel, 0, portsHeight})
 	var panels []string
 	if prHeight > 0 {
 		panels = append(panels, m.panelBox(prPanel, "[3]─Pull requests", prs, prHeight))
@@ -468,7 +510,7 @@ func (m *Rightbar) panelBox(panel int, title string, items []rightItem, height i
 	m.offset[panel] = scroll(m.cursor[panel], m.offset[panel], len(items), h)
 	var lines []string
 	for i := m.offset[panel]; i < len(items) && i < m.offset[panel]+h; i++ {
-		lines = append(lines, items[i].render(cursorAt(i == m.cursor[panel], focused && !m.blurred), w))
+		lines = append(lines, items[i].render(rowLook(i == m.cursor[panel], focused && !m.blurred, m.hover == pointer{panel, i}), w))
 	}
 	return box(title, lines, m.width, height, focused && !m.blurred, len(items), m.offset[panel])
 }

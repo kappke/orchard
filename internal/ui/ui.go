@@ -97,6 +97,8 @@ type Model struct {
 	cursor, offset         int  // repos panel
 	sessCursor, sessOffset int  // sessions panel
 	width, height          int
+	regions                []region // panel boxes as last drawn, for clicks
+	hover                  pointer  // row under the mouse
 
 	mode   mode
 	input  string
@@ -123,8 +125,9 @@ func Run(cfg *config.Config) error {
 		states:   map[string]status.State{},
 		msg:      "scanning…",
 		panel:    reposPanel,
+		hover:    noPointer,
 	}
-	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithReportFocus()).Run()
+	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithReportFocus(), tea.WithMouseAllMotion()).Run()
 	return err
 }
 
@@ -224,7 +227,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.FocusMsg:
 		m.blurred = false
 	case tea.BlurMsg:
-		m.blurred = true
+		m.blurred, m.hover = true, noPointer
 	case tickMsg:
 		return m, tea.Batch(m.snapshot(), tick())
 	case worktreeTick:
@@ -272,9 +275,64 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(cmds...)
 	case tea.KeyMsg:
+		m.hover = noPointer
 		return m, m.key(msg)
+	case tea.MouseMsg:
+		return m, m.mouse(msg)
 	}
 	return m, nil
+}
+
+// mouse: the wheel moves the cursor of the panel under the pointer; a click
+// focuses that panel and opens the session or worktree under it (creating
+// the session when needed), or opens / closes a repo or folder.
+func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
+	panel, row, ok := hit(m.regions, msg.Y)
+	if msg.Action == tea.MouseActionMotion {
+		m.hover = noPointer
+		if ok && row >= 0 {
+			offset := m.offset
+			if panel == sessionsPanel {
+				offset = m.sessOffset
+			}
+			m.hover = pointer{panel, offset + row}
+		}
+		return nil
+	}
+	if !ok || m.mode != normal || msg.Action != tea.MouseActionPress {
+		return nil
+	}
+	m.panel = panel
+	switch msg.Button {
+	case tea.MouseButtonWheelUp:
+		return m.key(tea.KeyMsg{Type: tea.KeyUp})
+	case tea.MouseButtonWheelDown:
+		return m.key(tea.KeyMsg{Type: tea.KeyDown})
+	case tea.MouseButtonLeft:
+	default:
+		return nil
+	}
+	if row < 0 {
+		return nil
+	}
+	if panel == sessionsPanel {
+		i := m.sessOffset + row
+		if i >= len(m.sessionOrder()) {
+			return nil
+		}
+		m.sessCursor = i
+		return m.key(tea.KeyMsg{Type: tea.KeyEnter})
+	}
+	rows := m.rows()
+	i := m.offset + row
+	if i >= len(rows) {
+		return nil
+	}
+	m.cursor = i
+	if rows[i].wt < 0 {
+		return m.key(tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}})
+	}
+	return m.key(tea.KeyMsg{Type: tea.KeyEnter})
 }
 
 func (m *Model) setRepos(repos []git.Repo) {
@@ -1237,6 +1295,8 @@ var (
 	dimStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 	currentStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("4")).Bold(true)
 	selectedStyle = lipgloss.NewStyle().Reverse(true)
+	// Bright black follows the terminal theme, unlike a fixed grey.
+	hoverStyle = lipgloss.NewStyle().Background(lipgloss.Color("8"))
 	// Magenta: blue already marks the current session.
 	blurredSelStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("5")).Bold(true)
 	dirStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
@@ -1251,6 +1311,7 @@ func (m *Model) View() string {
 	}
 	avail := max(m.height-1, 1)
 	if m.mode == help {
+		m.regions = nil
 		lines := strings.Split(helpText, "\n")
 		return box("Keys", lines, m.width, avail, !m.blurred, len(lines), 0) + "\n" + m.footer()
 	}
@@ -1268,11 +1329,12 @@ func (m *Model) View() string {
 	if reposHeight == avail && m.panel == reposPanel {
 		sessHeight = 0
 	}
-	if sessHeight > 0 {
-		panels = append(panels, m.sessionsBox(order, sessHeight))
-	}
 	if reposHeight == avail && m.panel == sessionsPanel {
 		reposHeight = 0
+	}
+	m.regions = layout(region{sessionsPanel, 0, sessHeight}, region{reposPanel, 0, reposHeight})
+	if sessHeight > 0 {
+		panels = append(panels, m.sessionsBox(order, sessHeight))
 	}
 	if reposHeight > 0 {
 		panels = append(panels, m.reposBox(reposHeight))
@@ -1288,7 +1350,7 @@ func (m *Model) sessionsBox(order []row, height int) string {
 		lines = append(lines, dimStyle.Render(truncate("no sessions", w)))
 	}
 	for i := m.sessOffset; i < len(order) && i < m.sessOffset+h; i++ {
-		lines = append(lines, m.renderSession(order[i], cursorAt(i == m.sessCursor, m.panel == sessionsPanel && !m.blurred), w))
+		lines = append(lines, m.renderSession(order[i], rowLook(i == m.sessCursor, m.panel == sessionsPanel && !m.blurred, m.hover == pointer{sessionsPanel, i}), w))
 	}
 	return box("[1]─Sessions", lines, m.width, height, m.panel == sessionsPanel && !m.blurred, len(order), m.sessOffset)
 }
@@ -1299,7 +1361,7 @@ func (m *Model) reposBox(height int) string {
 	m.offset = scroll(m.cursor, m.offset, len(rows), h)
 	var lines []string
 	for i := m.offset; i < len(rows) && i < m.offset+h; i++ {
-		lines = append(lines, m.renderRow(rows[i], cursorAt(i == m.cursor, m.panel == reposPanel && !m.blurred), w))
+		lines = append(lines, m.renderRow(rows[i], rowLook(i == m.cursor, m.panel == reposPanel && !m.blurred, m.hover == pointer{reposPanel, i}), w))
 	}
 	title := "[2]─Repos"
 	if m.showAll {
@@ -1320,6 +1382,38 @@ func scroll(cursor, offset, total, h int) int {
 		offset = cursor - h + 1
 	}
 	return max(min(offset, total-h), 0)
+}
+
+// region is where a panel box was drawn: its first line and height.
+type region struct{ panel, top, height int }
+
+// layout stacks the boxes that are shown (height > 0) from the top.
+func layout(boxes ...region) []region {
+	var out []region
+	top := 0
+	for _, b := range boxes {
+		if b.height > 0 {
+			b.top = top
+			out = append(out, b)
+			top += b.height
+		}
+	}
+	return out
+}
+
+// hit finds the panel drawn at line y and the list row there, or row -1 on
+// its borders.
+func hit(regions []region, y int) (panel, row int, ok bool) {
+	for _, r := range regions {
+		if y >= r.top && y < r.top+r.height {
+			row = y - r.top - 1
+			if row >= r.height-2 {
+				row = -1
+			}
+			return r.panel, row, true
+		}
+	}
+	return 0, -1, false
 }
 
 // box draws a bordered panel with the title in its top border, and a
@@ -1466,7 +1560,21 @@ const (
 	noCursor highlight = iota
 	focusedCursor
 	blurredCursor
+	hovered // under the mouse
 )
+
+// pointer is the list row under the mouse: panel and item index.
+type pointer struct{ panel, index int }
+
+var noPointer = pointer{-1, -1}
+
+// rowLook is cursorAt, falling back to the hover look under the mouse.
+func rowLook(cursor, focused, hover bool) highlight {
+	if !cursor && hover {
+		return hovered
+	}
+	return cursorAt(cursor, focused)
+}
 
 func cursorAt(here, focused bool) highlight {
 	switch {
@@ -1487,6 +1595,8 @@ func fill(left, right string, w int, sel highlight) string {
 		return selectedStyle.Render(stripANSI(line))
 	case blurredCursor:
 		return blurredSelStyle.Render(stripANSI(line))
+	case hovered:
+		return hoverStyle.Render(stripANSI(line))
 	}
 	return line
 }

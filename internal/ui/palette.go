@@ -41,6 +41,9 @@ type Palette struct {
 	onYes   func() tea.Cmd
 	msg     string
 
+	lineItem []int // item index of each list line as last drawn, -1 for headers
+	hover    int   // item under the mouse, -1 for none
+
 	// A sub-list picked from before an action runs (e.g. the repo of a new
 	// worktree); esc goes back to the commands.
 	sub      []paletteItem
@@ -81,8 +84,8 @@ type paletteSnapshot struct {
 }
 
 func RunPalette(cfg *config.Config) error {
-	p := &Palette{cfg: cfg, srv: tmux.Server{Socket: cfg.Socket}, sessions: map[string]bool{}}
-	_, err := tea.NewProgram(p, tea.WithAltScreen()).Run()
+	p := &Palette{cfg: cfg, srv: tmux.Server{Socket: cfg.Socket}, sessions: map[string]bool{}, hover: -1}
+	_, err := tea.NewProgram(p, tea.WithAltScreen(), tea.WithMouseAllMotion()).Run()
 	return err
 }
 
@@ -116,9 +119,41 @@ func (p *Palette) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return p, tea.Quit
 	case tea.KeyMsg:
+		p.hover = -1
 		return p, p.key(msg)
+	case tea.MouseMsg:
+		return p, p.mouse(msg)
 	}
 	return p, nil
+}
+
+// listTop is the screen line of the first list line: below the top border,
+// the query line and its rule.
+const listTop = 3
+
+// mouse: hovering highlights an item, a click runs it, the wheel moves the
+// cursor. Ignored while a prompt or confirmation is open.
+func (p *Palette) mouse(msg tea.MouseMsg) tea.Cmd {
+	if p.onInput != nil || p.onYes != nil {
+		return nil
+	}
+	item := -1
+	if line := msg.Y - listTop; line >= 0 && line < len(p.lineItem) {
+		item = p.lineItem[line]
+	}
+	switch {
+	case msg.Action == tea.MouseActionMotion:
+		p.hover = item
+	case msg.Action != tea.MouseActionPress:
+	case msg.Button == tea.MouseButtonWheelUp:
+		return p.key(tea.KeyMsg{Type: tea.KeyUp})
+	case msg.Button == tea.MouseButtonWheelDown:
+		return p.key(tea.KeyMsg{Type: tea.KeyDown})
+	case msg.Button == tea.MouseButtonLeft && item >= 0:
+		p.cursor = item
+		return p.key(tea.KeyMsg{Type: tea.KeyEnter})
+	}
+	return nil
 }
 
 func (p *Palette) key(k tea.KeyMsg) tea.Cmd {
@@ -643,6 +678,7 @@ func (p *Palette) View() string {
 // renderList draws the items that fit in h lines around the cursor, with
 // section headers, the name column aligned to the widest name shown.
 func (p *Palette) renderList(items []paletteItem, w, h int) []string {
+	p.lineItem = p.lineItem[:0]
 	if len(items) == 0 {
 		return []string{dimStyle.Render("no matches")}
 	}
@@ -681,15 +717,17 @@ func (p *Palette) renderList(items []paletteItem, w, h int) []string {
 	for i, it := range items {
 		if it.section != "" && lineOf[i]-1 >= p.offset && lineOf[i]-1 < p.offset+h {
 			out = append(out, sectionStyle.Render(strings.ToUpper(it.section)))
+			p.lineItem = append(p.lineItem, -1)
 		}
 		if lineOf[i] >= p.offset && lineOf[i] < p.offset+h {
-			out = append(out, p.renderItem(it, i == p.cursor, nameW, w))
+			out = append(out, p.renderItem(it, i == p.cursor, i == p.hover, nameW, w))
+			p.lineItem = append(p.lineItem, i)
 		}
 	}
 	return out
 }
 
-func (p *Palette) renderItem(it paletteItem, selected bool, nameW, w int) string {
+func (p *Palette) renderItem(it paletteItem, selected, hover bool, nameW, w int) string {
 	pointer := "  "
 	if selected {
 		pointer = pointerStyle.Render("▌ ")
@@ -718,7 +756,7 @@ func (p *Palette) renderItem(it paletteItem, selected bool, nameW, w int) string
 		detail := truncate(it.detail, max(room-nameW-2, 0))
 		left += highlightRunes(detail, len([]rune(it.name))+1, matched, selected, detailStyle)
 	}
-	return fill(left, right, w, noCursor)
+	return fill(left, right, w, rowLook(false, false, hover && !selected))
 }
 
 // highlightRunes renders s (which starts at rune offset off of the matched

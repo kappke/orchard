@@ -60,7 +60,7 @@ Picks are saved to `~/.config/orchard/projects`: one path per line, `~` allowed,
 
 To stop the project sessions too: `tmux -L work kill-server`.
 
-Clicking a pane with the mouse also moves focus.
+Clicking a pane with the mouse also moves focus. In the sidebar a click opens the session or worktree under it (creating the session if needed) or expands / collapses a repo or folder; in the right pane a click selects a row and a second click opens it; the wheel scrolls the panel under the pointer, and the row under it is highlighted. The `Ctrl+P` palette takes clicks, hover and the wheel too.
 
 ## How it works
 
