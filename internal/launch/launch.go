@@ -100,7 +100,7 @@ func create(cfg *config.Config, outer tmux.Server) error {
 	inner := tmux.Server{Socket: cfg.Socket}
 	if len(inner.Sessions()) == 0 {
 		home, _ := os.UserHomeDir()
-		if err := inner.Run("new-session", "-d", "-s", homeSession, "-c", home); err != nil {
+		if err := inner.NewSession("-d", "-s", homeSession, "-c", home); err != nil {
 			return err
 		}
 	}

@@ -1,6 +1,7 @@
 package tmux
 
 import (
+	_ "embed"
 	"fmt"
 	"os"
 	"os/exec"
@@ -92,15 +93,65 @@ func (s Server) ClientSession(tty string) string {
 	return ""
 }
 
+//go:embed inner.tmux.conf
+var innerConf string
+
+// innerConfFile writes the config the inner server starts with: orchard's
+// defaults, then the files tmux would load on its own, so the user's config
+// wins. ~/.config/orchard/inner.tmux.conf replaces all of it.
+func innerConfFile() (string, error) {
+	custom := filepath.Join(filepath.Dir(config.Path()), "inner.tmux.conf")
+	if _, err := os.Stat(custom); err == nil {
+		return custom, nil
+	}
+	var b strings.Builder
+	b.WriteString(innerConf)
+	b.WriteString("\n# Your config, as tmux itself would load it.\n")
+	seen := map[string]bool{}
+	for _, f := range userConfFiles() {
+		if !seen[f] {
+			seen[f] = true
+			b.WriteString("source-file -q " + strconv.Quote(f) + "\n")
+		}
+	}
+	dir := config.StateDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "inner.tmux.conf")
+	return path, os.WriteFile(path, []byte(b.String()), 0o600)
+}
+
+// userConfFiles are the config files tmux loads without -f.
+func userConfFiles() []string {
+	home, _ := os.UserHomeDir()
+	files := []string{"/etc/tmux.conf", filepath.Join(home, ".tmux.conf")}
+	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
+		files = append(files, filepath.Join(x, "tmux", "tmux.conf"))
+	}
+	return append(files, filepath.Join(home, ".config", "tmux", "tmux.conf"))
+}
+
+// NewSession runs new-session, starting the server with orchard's inner
+// config when it isn't running yet (-f is ignored otherwise).
+func (s Server) NewSession(args ...string) error {
+	if conf, err := innerConfFile(); err == nil {
+		args = append([]string{"-f", conf, "new-session"}, args...)
+	} else {
+		args = append([]string{"new-session"}, args...)
+	}
+	return s.Run(args...)
+}
+
 func (s Server) Create(name, dir string, env map[string]string, windows []config.Window) error {
 	if len(windows) == 0 {
 		windows = []config.Window{{Name: "term"}}
 	}
-	args := []string{"new-session", "-d", "-s", name, "-c", dir, "-n", windows[0].Name}
+	args := []string{"-d", "-s", name, "-c", dir, "-n", windows[0].Name}
 	for k, v := range env {
 		args = append(args, "-e", k+"="+v)
 	}
-	if err := s.Run(args...); err != nil {
+	if err := s.NewSession(args...); err != nil {
 		return err
 	}
 	target := "=" + name + ":"
