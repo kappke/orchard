@@ -419,10 +419,8 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 				return nil
 			}
 		}
-	case "q", "ctrl+c":
-		return quit(false)
-	case "Q":
-		return quit(true)
+	case "q", "Q", "ctrl+c":
+		return quit()
 	case "?":
 		m.mode = help
 	case "<", ">":
@@ -909,18 +907,15 @@ func focusPane(role string, keys ...string) tea.Cmd {
 	}
 }
 
-// quit detaches from the outer orchard tmux (sessions keep running), or with
-// kill=true shuts the outer tmux down. Outside orchard's layout it just exits.
-func quit(kill bool) tea.Cmd {
+// quit shuts the outer orchard tmux down; sessions on the inner server keep
+// running and `orchard` rebuilds the layout. Outside orchard's layout it just
+// exits.
+func quit() tea.Cmd {
 	if !tmux.InsideSocket(launch.OuterSocket) {
 		return tea.Quit
 	}
 	return func() tea.Msg {
-		if kill {
-			tmux.Current("kill-server")
-		} else {
-			tmux.Current("detach-client", "-s", launch.OuterSession)
-		}
+		tmux.Current("kill-server")
 		return nil
 	}
 }
@@ -1215,8 +1210,7 @@ a      show all (tree) / picked
 /      filter   esc clear
 < / >  narrower / wider
 r      rescan
-q      detach (keeps running)
-Q      quit orchard
+q / Q  quit orchard (sessions keep running)
 tab    next panel: 1 → 2 → session → 3 → 4 (shift: back)
 Alt+B  focus / hide sidebar
 Alt+S  same as Alt+B

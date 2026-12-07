@@ -45,8 +45,7 @@ orchard                      # from a plain terminal (not inside tmux)
 | `a` | toggle between picked repos (flat list) and all repos (folder tree; picked repos show `✓`, folders show how many are picked) |
 | `r` | rescan repos and worktrees |
 | `?` | key help |
-| `q` | detach: close the window, everything keeps running; `orchard` reopens it |
-| `Q` | quit: shut down the sidebar layout. Project sessions on `-L work` keep running |
+| `q` / `Q` | quit: shut down the sidebar layout. Project sessions on `-L work` keep running; `orchard` rebuilds the layout |
 | `<` / `>` | make the sidebar narrower / wider (or drag the border with the mouse) |
 | **`Alt+↑`** / **`Alt+↓`** | switch to the previous / next running session, in sidebar order. Works from the session pane too, and doesn't move focus |
 | **`Alt+B`** / **`Alt+S`** | in a session: focus the sidebar · in the sidebar: hide it · hidden: show and focus it |

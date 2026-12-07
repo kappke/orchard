@@ -257,10 +257,8 @@ func (m *Rightbar) key(k tea.KeyMsg) tea.Cmd {
 	items := m.items(m.panel)
 	c := &m.cursor[m.panel]
 	switch k.String() {
-	case "q", "ctrl+c":
-		return quit(false)
-	case "Q":
-		return quit(true)
+	case "q", "Q", "ctrl+c":
+		return quit()
 	case "1", "2":
 		return focusPane("sidebar", k.String())
 	case "3":
