@@ -18,6 +18,7 @@ orchard: a Go (bubbletea) terminal workspace on tmux: a session per repo/worktre
 - `internal/notify` — desktop notifications (notify-send, else busctl).
 - `internal/github` — open PRs via the `gh` CLI, check rollup summary.
 - `internal/ports` — listening TCP ports with owning process, from `/proc` (Linux only).
+- `internal/testenv` — test-only: isolates tests that run real tmux (sockets, state, config and HOME in a temp dir; `claude`, `notify-send` and `gh` stubbed on PATH).
 
 ## Decisions
 
@@ -46,4 +47,4 @@ orchard: a Go (bubbletea) terminal workspace on tmux: a session per repo/worktre
 
 ## Testing
 
-`go test ./...` covers parsing, naming, globs and hook merging. To test the UI end to end, run outer/inner tmux on throwaway sockets with `XDG_CONFIG_HOME`/`XDG_RUNTIME_DIR` pointed at a temp dir, then drive it with `send-keys` and `capture-pane`.
+`go test ./...` (~2s) covers parsing, naming, globs and hook merging, plus real tmux through `testenv.New`: hooks, spawn/send/report, sidebar width, and `cmd/orchard/e2e_test.go`, which builds the binary and drives the whole layout inside a "driver" tmux with `send-keys`/`capture-pane` (`-short` skips it). Tests that touch tmux must go through `testenv`: it sets `TMUX_TMPDIR` so `-L orchard`/`-L work` are throwaway servers, and kills them by socket path (`-S`), since `t.Setenv` is undone before cleanups run and a `-L` kill would hit the user's real servers. Shells in test tmux are non-login `/bin/sh` (a login shell resets PATH and loses the stubs).

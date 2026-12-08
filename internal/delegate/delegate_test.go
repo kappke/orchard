@@ -1,0 +1,307 @@
+package delegate
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"orchard/internal/config"
+	"orchard/internal/inbox"
+	"orchard/internal/status"
+	"orchard/internal/testenv"
+	"orchard/internal/tmux"
+)
+
+const socket = "work"
+
+type fixture struct {
+	*testenv.Env
+	o   *Orchard
+	out *bytes.Buffer
+	srv tmux.Server
+}
+
+// setup isolates tmux and orchard state, and creates ~/projects/api as a
+// git repo with one commit.
+func setup(t *testing.T) *fixture {
+	e := testenv.New(t)
+	e.WriteFile("config/orchard/config.toml", `
+root = "~/projects"
+socket = "`+socket+`"
+windows = [{ name = "ai", cmd = "claude" }, { name = "term" }]
+[accounts.me]
+dir = "~/.claude"
+`)
+	repo := filepath.Join(e.Home, "projects", "api")
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main", repo},
+		{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := &bytes.Buffer{}
+	return &fixture{Env: e, o: New(cfg, out), out: out, srv: tmux.Server{Socket: socket}}
+}
+
+func key(session string) string { return status.Key(socket, session) }
+
+func TestComposeBrief(t *testing.T) {
+	in := target{dir: "/p/api.worktrees/x", branch: "x"}
+	got := composeBrief("lead", "", in, "  fix the bug \n")
+	for _, want := range []string{
+		`started by the Claude session "lead" via orchard`,
+		"Work only in this repository: /p/api.worktrees/x (branch x)",
+		"Task:\nfix the bug\n",
+		`orchard report "<short summary>"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("brief lacks %q:\n%s", want, got)
+		}
+	}
+
+	got = composeBrief("", "nightly", target{dir: "/home/u"}, "tidy up")
+	if !strings.Contains(got, `the orchard routine "nightly"`) || !strings.Contains(got, "Working directory: /home/u.") {
+		t.Errorf("routine brief:\n%s", got)
+	}
+	if strings.Contains(got, "orchard report") {
+		t.Errorf("brief without a parent asks for a report:\n%s", got)
+	}
+}
+
+func TestFirstLine(t *testing.T) {
+	if got := firstLine("\n  title\nmore"); got != "title" {
+		t.Errorf("firstLine = %q", got)
+	}
+	long := strings.Repeat("x", 200)
+	if got := firstLine(long); len([]rune(got)) != 118 || !strings.HasSuffix(got, "…") {
+		t.Errorf("firstLine(long) = %q", got)
+	}
+}
+
+func TestHookOutsideTmux(t *testing.T) {
+	testenv.New(t)
+	if out := Hook("working"); out != "" {
+		t.Fatalf("Hook = %q", out)
+	}
+	if len(status.ReadAll()) != 0 {
+		t.Fatal("state written outside tmux")
+	}
+}
+
+func TestHookStates(t *testing.T) {
+	f := setup(t)
+	pane := f.Session(socket, "api", "")
+	f.Inside(socket, pane)
+
+	Hook("idle")
+	if s, _ := status.Read(key("api")); s.State != status.Idle || s.Pane != pane {
+		t.Fatalf("after idle: %+v", s)
+	}
+	Hook("stop")
+	if n := f.Notifications(); len(n) != 0 {
+		t.Fatalf("stop after idle notified: %v", n)
+	}
+
+	Hook("working")
+	Hook("waiting")
+	Hook("waiting")
+	if n := f.Notifications(); len(n) != 1 || !strings.Contains(n[0], "api needs you") {
+		t.Fatalf("waiting notifications = %v", n)
+	}
+	Hook("stop")
+	if s, _ := status.Read(key("api")); s.State != status.Idle {
+		t.Fatalf("after stop: %+v", s)
+	}
+	if n := f.Notifications(); len(n) != 2 || !strings.Contains(n[1], "api finished") {
+		t.Fatalf("stop notifications = %v", n)
+	}
+
+	Hook("end")
+	if _, ok := status.Read(key("api")); ok {
+		t.Fatal("state kept after end")
+	}
+}
+
+func TestHookStopDeliversQueuedMessages(t *testing.T) {
+	f := setup(t)
+	f.Inside(socket, f.Session(socket, "api", ""))
+	_ = inbox.Put(key("api"), inbox.Message{From: "lead", Text: "use v2"})
+
+	var decision map[string]string
+	if err := json.Unmarshal([]byte(Hook("stop")), &decision); err != nil {
+		t.Fatal(err)
+	}
+	if decision["decision"] != "block" || !strings.Contains(decision["reason"], "use v2") {
+		t.Fatalf("decision = %v", decision)
+	}
+	if s, _ := status.Read(key("api")); s.State != status.Working {
+		t.Fatalf("state = %+v", s)
+	}
+	if inbox.Count(key("api")) != 0 {
+		t.Fatal("message left in the inbox")
+	}
+	if Hook("stop") != "" {
+		t.Fatal("message delivered twice")
+	}
+}
+
+func TestSendToIdleSessionTypesIt(t *testing.T) {
+	f := setup(t)
+	pane := f.Session(socket, "api", "cat")
+	_ = status.Write(key("api"), status.Idle, pane)
+
+	if err := f.o.Send("api", "hello there"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.out.String(), "delivered to api") {
+		t.Fatalf("output = %q", f.out.String())
+	}
+	testenv.WaitFor(t, 2*time.Second, "pasted text", func() bool {
+		return strings.Contains(testenv.Capture(f.srv, pane), `Message from session "user":`)
+	})
+	if inbox.Count(key("api")) != 0 {
+		t.Fatal("delivered message left in the inbox")
+	}
+}
+
+func TestSendToBusySessionQueues(t *testing.T) {
+	f := setup(t)
+	pane := f.Session(socket, "api", "cat")
+	_ = status.Write(key("api"), status.Working, pane)
+
+	if err := f.o.Send("api", "later"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.out.String(), "queued for api (it is working)") {
+		t.Fatalf("output = %q", f.out.String())
+	}
+	if inbox.Count(key("api")) != 1 {
+		t.Fatal("message not queued")
+	}
+	if strings.Contains(testenv.Capture(f.srv, pane), "later") {
+		t.Fatal("typed into a busy Claude")
+	}
+}
+
+func TestSendErrors(t *testing.T) {
+	f := setup(t)
+	if err := f.o.Send("ghost", "hi"); err == nil {
+		t.Error("sent to a missing session")
+	}
+	f.Session(socket, "api", "")
+	if err := f.o.Send("api", "  "); err == nil {
+		t.Error("sent an empty message")
+	}
+}
+
+func TestSpawnWorktreeAndReport(t *testing.T) {
+	f := setup(t)
+	leadPane := f.Session(socket, "lead", "cat")
+	f.Inside(socket, leadPane)
+
+	if err := f.o.Spawn(SpawnOpts{Repo: "api", Branch: "feat/x", Brief: "add the endpoint"}); err != nil {
+		t.Fatal(err)
+	}
+	const child = "api/feat-x"
+	if !f.srv.Sessions()[child] {
+		t.Fatalf("no session %s; output:\n%s", child, f.out)
+	}
+	wt := filepath.Join(f.Home, "projects", "api.worktrees", "feat-x")
+	if _, err := os.Stat(wt); err != nil {
+		t.Fatalf("worktree: %v", err)
+	}
+	meta, ok := inbox.LoadMeta(key(child))
+	if !ok || meta.Parent != key("lead") || meta.Branch != "feat/x" {
+		t.Fatalf("meta = %+v, %v", meta, ok)
+	}
+	testenv.WaitFor(t, 3*time.Second, "claude to start on the brief", func() bool {
+		runs := f.ClaudeRuns()
+		return len(runs) == 1 && strings.Contains(runs[0], "add the endpoint") && strings.Contains(runs[0], `"lead"`)
+	})
+	if n := f.Notifications(); len(n) != 1 || !strings.Contains(n[0], "api/feat-x started") {
+		t.Fatalf("notifications = %v", n)
+	}
+
+	// Spawning again sends the brief to the running session instead.
+	f.out.Reset()
+	if err := f.o.Spawn(SpawnOpts{Repo: "api", Branch: "feat/x", Brief: "also docs"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.out.String(), "already exists") || inbox.Count(key(child)) != 1 {
+		t.Fatalf("second spawn: %q, inbox %d", f.out, inbox.Count(key(child)))
+	}
+
+	childPane, _ := f.srv.Output("display-message", "-p", "-t", "="+child+":ai", "#{pane_id}")
+	f.Inside(socket, strings.TrimSpace(childPane))
+	_ = status.Write(key("lead"), status.Working, leadPane)
+	if err := f.o.Report("endpoint done"); err != nil {
+		t.Fatal(err)
+	}
+	msgs := inbox.Take(key("lead"))
+	if len(msgs) != 1 || msgs[0].From != child || msgs[0].Text != "endpoint done" {
+		t.Fatalf("lead inbox = %+v", msgs)
+	}
+	if n := f.Notifications(); len(n) != 2 || !strings.Contains(n[1], child+" reported") {
+		t.Fatalf("report notifications = %v", n)
+	}
+}
+
+func TestSpawnErrors(t *testing.T) {
+	f := setup(t)
+	for name, opts := range map[string]SpawnOpts{
+		"empty brief":           {Repo: "api", Branch: "x"},
+		"no branch":             {Repo: "api", Brief: "b"},
+		"unknown repo":          {Repo: "nope", Here: true, Brief: "b"},
+		"no repo, no directory": {Session: "s", Brief: "b"},
+	} {
+		if err := f.o.Spawn(opts); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if len(f.srv.Sessions()) != 0 {
+		t.Errorf("sessions created: %v", f.srv.Sessions())
+	}
+}
+
+func TestReportWithoutParent(t *testing.T) {
+	f := setup(t)
+	if err := f.o.Report("x"); err == nil {
+		t.Error("report from outside any session")
+	}
+	f.Inside(socket, f.Session(socket, "api", ""))
+	if err := f.o.Report("x"); err == nil || !strings.Contains(err.Error(), "was not spawned") {
+		t.Errorf("report without parent: %v", err)
+	}
+}
+
+func TestList(t *testing.T) {
+	f := setup(t)
+	f.Session(socket, "api", "")
+	_ = status.Write(key("api"), status.Waiting, "")
+
+	if err := f.o.List(true); err != nil {
+		t.Fatal(err)
+	}
+	var entries []Entry
+	if err := json.Unmarshal(f.out.Bytes(), &entries); err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("entries = %+v", entries)
+	}
+	e := entries[0]
+	if e.Session != "api" || !e.Main || !e.Running || e.State != status.Waiting || e.Account != "me" || e.Branch != "main" {
+		t.Fatalf("entry = %+v", e)
+	}
+}
