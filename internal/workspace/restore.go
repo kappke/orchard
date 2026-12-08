@@ -117,14 +117,12 @@ func (s SavedSession) claudeCmd() string {
 	return "claude --resume " + ShellQuote(s.Claude)
 }
 
-// account is the one Claude ran with: an unset CLAUDE_CONFIG_DIR means
-// ~/.claude. Without a recorded Claude it falls back to the folder's.
+// account is the recorded CLAUDE_CONFIG_DIR, else the folder's account from
+// the config. An unset dir can't mean ~/.claude: a session once restored
+// into the wrong account records it too, and would stay there for good.
 func (s SavedSession) account(cfg *config.Config) config.Account {
-	switch {
-	case s.Config != "":
+	if s.Config != "" {
 		return config.Account{Dir: s.Config}
-	case s.Claude != "":
-		return config.Account{Dir: "~/.claude"}
 	}
 	_, acct := cfg.AccountFor(s.Dir)
 	return acct

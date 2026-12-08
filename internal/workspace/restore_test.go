@@ -18,21 +18,33 @@ import (
 func TestSnapshotRestore(t *testing.T) {
 	e := testenv.New(t)
 	srv := tmux.Server{Socket: "work"}
-	cfg := &config.Config{Windows: []config.Window{{Name: "ai", Cmd: "claude"}, {Name: "term"}}}
+	workDir := filepath.Join(e.Home, ".claude-work")
+	cfg := &config.Config{
+		Windows:        []config.Window{{Name: "ai", Cmd: "claude"}, {Name: "term"}},
+		DefaultAccount: "me",
+		Accounts: map[string]config.Account{
+			"me":   {Dir: filepath.Join(e.Home, ".claude")},
+			"work": {Dir: workDir, Repos: []string{filepath.Join(e.Home, "work", "**")}},
+		},
+	}
 	api := filepath.Join(e.Home, "api")
 	gone := filepath.Join(e.Home, "gone")
-	for _, d := range []string{api, gone} {
+	kiosk := filepath.Join(e.Home, "work", "kiosk")
+	// kiosk recorded no config dir (as after a restore into the wrong
+	// account): the config picks the account by folder.
+	for _, d := range []string{api, gone, kiosk} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for name, dir := range map[string]string{"api": api, "child": api, "shell": e.Home, "gone": gone, "nightly": e.Home} {
+	for name, dir := range map[string]string{"api": api, "child": api, "kiosk": kiosk, "shell": e.Home, "gone": gone, "nightly": e.Home} {
 		if err := create(srv, name, dir, config.Account{Dir: "~/.claude"}, []config.Window{{Name: "term"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	_ = status.Save(status.Key("work", "api"), status.State{State: status.Idle, Claude: "c-api"})
 	_ = status.Save(status.Key("work", "child"), status.State{State: status.Idle, Claude: "c-child", Config: "/cfg/work"})
+	_ = status.Save(status.Key("work", "kiosk"), status.State{State: status.Idle, Claude: "c-kiosk"})
 	_ = inbox.SaveMeta(status.Key("work", "child"), inbox.Meta{Parent: status.Key("work", "api"), Branch: "feat"})
 	_ = inbox.SaveMeta(status.Key("work", "nightly"), inbox.Meta{Routine: "nightly"})
 	if err := SaveSnapshot(srv); err != nil {
@@ -53,16 +65,19 @@ func TestSnapshotRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(restored, " "); got != "api child shell" {
+	if got := strings.Join(restored, " "); got != "api child kiosk shell" {
 		t.Fatalf("restored %q", got)
 	}
-	testenv.WaitFor(t, 5*time.Second, "both Claudes to resume", func() bool { return len(e.ClaudeRuns()) == 2 })
+	testenv.WaitFor(t, 5*time.Second, "the Claudes to resume", func() bool { return len(e.ClaudeRuns()) == 3 })
 	if got := strings.Join(e.ClaudeRuns(), " | "); !strings.Contains(got, "--resume c-api") || !strings.Contains(got, "--resume c-child") {
 		t.Fatalf("claude runs = %q", got)
 	}
 	env, _ := srv.Output("show-environment", "-t", "=child", "CLAUDE_CONFIG_DIR")
 	if env != "CLAUDE_CONFIG_DIR=/cfg/work" {
 		t.Errorf("child env = %q", env)
+	}
+	if env, _ := srv.Output("show-environment", "-t", "=kiosk", "CLAUDE_CONFIG_DIR"); env != "CLAUDE_CONFIG_DIR="+workDir {
+		t.Errorf("kiosk env = %q", env)
 	}
 	if _, err := srv.Output("show-environment", "-t", "=api", "CLAUDE_CONFIG_DIR"); err == nil {
 		t.Error("api got CLAUDE_CONFIG_DIR for the default account")
