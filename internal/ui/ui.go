@@ -469,23 +469,6 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 		m.panel = reposPanel
 	case "3", "4":
 		return focusPane("rightbar", k.String())
-	case "tab":
-		if m.panel == sessionsPanel {
-			m.panel = reposPanel
-		} else {
-			return focusPane("work")
-		}
-	case "shift+tab":
-		if m.panel == reposPanel {
-			m.panel = sessionsPanel
-		} else {
-			return func() tea.Msg {
-				if !tmux.FocusRole("rightbar", "4") {
-					tmux.FocusRole("work")
-				}
-				return nil
-			}
-		}
 	case "q", "Q", "ctrl+c":
 		return quit()
 	case "?":
@@ -612,7 +595,7 @@ func (m *Model) sessionKey(k tea.KeyMsg) (tea.Cmd, bool) {
 				m.mode, m.target, m.input = renameSession, r.session, r.session
 			}
 		}
-	case "q", "ctrl+c", "Q", "?", "<", ">", "alt+up", "alt+down", "r", "n", "1", "2", "3", "4", "tab", "shift+tab":
+	case "q", "ctrl+c", "Q", "?", "<", ">", "alt+up", "alt+down", "r", "n", "1", "2", "3", "4":
 		return nil, false
 	}
 	m.sessCursor = min(max(m.sessCursor, 0), max(len(order)-1, 0))
@@ -1310,7 +1293,6 @@ a      show all (tree) / picked
 < / >  narrower / wider
 r      rescan
 q / Q  quit orchard (sessions keep running)
-tab    next panel: 1 → 2 → session → 3 → 4 (shift: back)
 Ctrl+P jump / new chat / > commands
 Alt+B  focus / hide sidebar
 Alt+S  same as Alt+B

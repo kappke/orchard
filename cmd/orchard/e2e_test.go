@@ -83,12 +83,6 @@ dir = "~/.claude"
 	testenv.WaitFor(t, 10*time.Second, "claude in api", func() bool { return len(e.ClaudeRuns()) == 1 })
 	testenv.WaitFor(t, 5*time.Second, "focus on the work pane", func() bool { return activeRole() == "work" })
 
-	// Tab walks [1] → [2] → work → [3] → [4] → [1].
-	for _, want := range []string{"rightbar", "rightbar", "sidebar", "sidebar", "work"} {
-		keys("Tab")
-		testenv.WaitFor(t, 5*time.Second, "Tab to "+want, func() bool { return activeRole() == want })
-	}
-
 	keys("C-p")
 	waitScreen("the palette", "esc close")
 	keys("Escape")

@@ -310,18 +310,6 @@ func (m *Rightbar) key(k tea.KeyMsg) tea.Cmd {
 		m.panel = prPanel
 	case "4":
 		m.panel = portsPanel
-	case "tab":
-		if m.panel == prPanel {
-			m.panel = portsPanel
-		} else {
-			return focusPane("sidebar", "1")
-		}
-	case "shift+tab":
-		if m.panel == portsPanel {
-			m.panel = prPanel
-		} else {
-			return focusPane("work")
-		}
 	case "j", "down":
 		*c = min(*c+1, max(len(items)-1, 0))
 	case "k", "up":
@@ -505,7 +493,7 @@ func (m *Rightbar) View() string {
 	panels[len(panels)-1] = m.update.inBorder(panels[len(panels)-1], m.width, m.panel == last && !m.blurred)
 	footer := m.msg
 	if footer == "" {
-		footer = "⏎ open · r refresh · tab next panel"
+		footer = "⏎ open · r refresh"
 	}
 	return strings.Join(panels, "\n") + "\n" + dimStyle.Render(truncate(footer, m.width))
 }
