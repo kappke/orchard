@@ -14,6 +14,19 @@ orchard turns one terminal into a workspace for everything under `~/projects`. E
 
 `✉2` messages waiting to be delivered · `↳api` session spawned by `api` · repos with a live session always show, even when not picked
 
+## Requirements
+
+| program | version | for |
+|---|---|---|
+| [tmux](https://github.com/tmux/tmux) | 3.3+ (3.6+ for a blank pane divider; older ones draw it concealed) | everything |
+| git | 2.17+ | repos and worktrees |
+| Go | the version in `go.mod` | building |
+| [Claude Code](https://docs.claude.com/en/docs/claude-code) | recent | the `ai` window, status hooks, agents |
+| [gh](https://cli.github.com), logged in | 2.0+ | `[3] Pull requests` (optional) |
+| `notify-send` or `busctl` | any | desktop notifications (optional, Linux) |
+
+`orchard` checks tmux and git on start and refuses to run with a missing or older one. `[4] Ports` reads `/proc`, so it is empty on macOS.
+
 ## Install
 
 ```sh

@@ -46,6 +46,9 @@ func Run(cfg *config.Config) error {
 	if os.Getenv("TMUX") != "" {
 		return fmt.Errorf("already inside tmux; run orchard from a plain terminal")
 	}
+	if err := checkDependencies(); err != nil {
+		return err
+	}
 	if err := routine.StartDaemon(cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "orchard: starting the routine scheduler:", err)
 	}
