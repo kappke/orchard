@@ -36,6 +36,7 @@ type Config struct {
 	SidebarWidth   int                `toml:"sidebar_width"`
 	RightbarWidth  int                `toml:"rightbar_width"`
 	ChatDir        string             `toml:"chat_dir"`
+	ConfirmYes     bool               `toml:"confirm_default_yes"`
 	Prune          []string           `toml:"prune"`
 	Windows        []Window           `toml:"windows"`
 	DefaultAccount string             `toml:"default_account"`

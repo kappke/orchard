@@ -433,7 +433,7 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 	case confirming:
 		m.mode = normal
 		m.msg = ""
-		if k.String() == "y" {
+		if confirmed(m.cfg, k) {
 			return m.onYes()
 		}
 		return nil
@@ -764,6 +764,19 @@ func (m *Model) addWorktree(branch string) tea.Cmd {
 		}
 		return msg
 	}
+}
+
+// confirmed: k answers yes to a confirmation. Enter does too with
+// confirm_default_yes.
+func confirmed(cfg *config.Config, k tea.KeyMsg) bool {
+	return k.String() == "y" || k.String() == "Y" || cfg.ConfirmYes && k.Type == tea.KeyEnter
+}
+
+func confirmHint(cfg *config.Config) string {
+	if cfg.ConfirmYes {
+		return " Y/n"
+	}
+	return " y/N"
 }
 
 func (m *Model) confirm(prompt string, onYes func() tea.Cmd) {
@@ -1623,7 +1636,7 @@ func (m *Model) footer() string {
 	case renameSession:
 		return truncate("rename: "+m.input+"█ "+dimStyle.Render("enter save · esc cancel"), m.width)
 	case confirming:
-		return waitingStyle.Render(truncate(m.prompt+" y/N", m.width))
+		return waitingStyle.Render(truncate(m.prompt+confirmHint(m.cfg), m.width))
 	case help:
 		return dimStyle.Render("any key to close")
 	case filtering:

@@ -10,6 +10,7 @@ sidebar_width = 30           # starting width; resizing (`<` `>` or mouse drag) 
 rightbar_width = 40          # right pane with open PRs and listening ports
 chat_dir = "~/chats"         # where Ctrl+P's "New chat" opens Claude (created when missing).
                              # Not ~: Claude Code never remembers trusting the home folder.
+confirm_default_yes = false  # true: enter answers yes to confirmations (kill session, delete worktree, quit)
 
 # Folder names never descended into while scanning (repos with these names
 # are still found). Omit to use the built-in list.

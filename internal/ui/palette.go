@@ -178,7 +178,7 @@ func (p *Palette) key(k tea.KeyMsg) tea.Cmd {
 	case p.onYes != nil:
 		yes := p.onYes
 		p.onYes, p.prompt = nil, ""
-		if k.String() == "y" {
+		if confirmed(p.cfg, k) {
 			return yes()
 		}
 		return nil
@@ -708,7 +708,7 @@ func (p *Palette) View() string {
 	var lines []string
 	switch {
 	case p.onYes != nil:
-		lines = append(lines, waitingStyle.Render(truncate(p.prompt+" y/N", w)))
+		lines = append(lines, waitingStyle.Render(truncate(p.prompt+confirmHint(p.cfg), w)))
 	case p.onInput != nil:
 		label := focusStyle.Render(p.ask + " ")
 		if p.chatDir != "" && len(p.cfg.Accounts) > 1 {

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"orchard/internal/config"
 	"orchard/internal/git"
 	"orchard/internal/routine"
@@ -143,5 +145,22 @@ func TestPaletteChatInRepo(t *testing.T) {
 	p.items()[0].act()
 	if p.sub != nil || p.ask != "message" || p.chatDir != "/tmp" {
 		t.Errorf("after folder: sub=%v ask=%q chatDir=%q", p.sub, p.ask, p.chatDir)
+	}
+}
+
+func TestConfirmDefault(t *testing.T) {
+	enter, y, n := tea.KeyMsg{Type: tea.KeyEnter}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")}
+	for _, c := range []struct {
+		yes         bool
+		enter, y, n bool
+		hint        string
+	}{
+		{false, false, true, false, " y/N"},
+		{true, true, true, false, " Y/n"},
+	} {
+		cfg := &config.Config{ConfirmYes: c.yes}
+		if confirmed(cfg, enter) != c.enter || confirmed(cfg, y) != c.y || confirmed(cfg, n) != c.n || confirmHint(cfg) != c.hint {
+			t.Errorf("confirm_default_yes = %v: enter %v, y %v, n %v, hint %q", c.yes, confirmed(cfg, enter), confirmed(cfg, y), confirmed(cfg, n), confirmHint(cfg))
+		}
 	}
 }
