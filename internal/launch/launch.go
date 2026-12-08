@@ -91,6 +91,32 @@ func paneRoles(outer tmux.Server) map[string]string {
 	return roles
 }
 
+// Reload moves a running layout to the binary at exe (just rebuilt): the
+// sidebar and rightbar restart in place, the outer config and hooks are
+// re-applied. The work pane, and so every session, is left alone.
+func Reload(exe string) error {
+	outer := tmux.Server{Socket: OuterSocket}
+	if !outer.Sessions()[OuterSession] {
+		return nil
+	}
+	if conf, err := outerConf(); err == nil {
+		_ = outer.Run("source-file", conf)
+	}
+	if err := setHooks(outer.Run, exe); err != nil {
+		return err
+	}
+	roles := paneRoles(outer)
+	for _, role := range []string{"sidebar", "rightbar"} {
+		if id := roles[role]; id != "" {
+			cmd := map[string]string{"sidebar": "ui", "rightbar": "rightbar"}[role]
+			if err := outer.Run("respawn-pane", "-k", "-t", id, "'"+exe+"' "+cmd); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func addRightbar(cfg *config.Config, outer tmux.Server, exe, workPane string) error {
 	id, err := outer.Output("split-window", "-h", "-d", "-P", "-F", "#{pane_id}", "-t", workPane,
 		"-l", strconv.Itoa(cfg.RightbarWidth), "'"+exe+"' rightbar")

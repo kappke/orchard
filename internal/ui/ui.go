@@ -67,6 +67,7 @@ type (
 		parents  map[string]string // spawned session → session that spawned it
 		unread   map[string]int    // session → queued messages
 	}
+	spinMsg struct{}
 	doneMsg struct {
 		msg    string
 		err    error
@@ -108,6 +109,7 @@ type Model struct {
 	prompt string         // question shown while confirming
 	onYes  func() tea.Cmd // action run when the answer is y
 	msg    string
+	update updateWatch
 }
 
 func Run(cfg *config.Config) error {
@@ -127,6 +129,7 @@ func Run(cfg *config.Config) error {
 		msg:      "scanning…",
 		panel:    reposPanel,
 		hover:    noPointer,
+		update:   newUpdateWatch(),
 	}
 	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithReportFocus(), tea.WithMouseAllMotion()).Run()
 	return err
@@ -232,6 +235,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.blurred, m.hover = true, noPointer
 	case tickMsg:
 		return m, tea.Batch(m.snapshot(), tick())
+	case spinMsg:
+		return m, m.update.step(&m.msg)
 	case worktreeTick:
 		return m, tea.Batch(m.refreshWorktrees(false), worktreeTimer())
 	case worktreesMsg:
@@ -253,6 +258,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.unknown = m.unknownSessions(m.sessions)
 		m.restore(key)
 	case snapshotMsg:
+		spin := m.update.check(&m.msg)
 		// A session for a worktree we don't know yet (e.g. just spawned):
 		// re-list every repo's worktrees so it can be placed.
 		refresh := m.scanned && m.hasNewUnknown(msg.sessions)
@@ -261,8 +267,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.parents, m.unread = msg.parents, msg.unread
 		if refresh {
 			m.unknown = m.unknownSessions(m.sessions)
-			return m, m.refreshWorktrees(true)
+			return m, tea.Batch(m.refreshWorktrees(true), spin)
 		}
+		return m, spin
 	case reposMsg:
 		m.setRepos(msg)
 	case doneMsg:
@@ -1360,9 +1367,12 @@ func (m *Model) View() string {
 	if sessHeight > 0 {
 		panels = append(panels, m.sessionsBox(order, sessHeight))
 	}
+	last := sessionsPanel
 	if reposHeight > 0 {
 		panels = append(panels, m.reposBox(reposHeight))
+		last = reposPanel
 	}
+	panels[len(panels)-1] = m.update.inBorder(panels[len(panels)-1], m.width, m.panel == last && !m.blurred)
 	return strings.Join(panels, "\n") + "\n" + m.footer()
 }
 

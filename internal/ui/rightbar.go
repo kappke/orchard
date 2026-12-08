@@ -90,10 +90,12 @@ type Rightbar struct {
 	regions        []region // panel boxes as last drawn, for clicks
 	hover          pointer  // row under the mouse
 	msg            string
+	update         updateWatch
 }
 
 func RunRightbar(cfg *config.Config) error {
-	m := &Rightbar{cfg: cfg, srv: tmux.Server{Socket: cfg.Socket}, prs: loadPRCache(), hover: noPointer}
+	m := &Rightbar{cfg: cfg, srv: tmux.Server{Socket: cfg.Socket}, prs: loadPRCache(), hover: noPointer,
+		update: newUpdateWatch()}
 	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithReportFocus(), tea.WithMouseAllMotion()).Run()
 	return err
 }
@@ -154,7 +156,9 @@ func (m *Rightbar) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(next, m.retree())
 	case sessionsMsg:
 		m.sessions, m.paths, m.parents = msg.sessions, msg.paths, msg.parents
-		return m, tea.Batch(after(sessionsEvery, m.loadSessions), m.retree())
+		return m, tea.Batch(after(sessionsEvery, m.loadSessions), m.retree(), m.update.check(&m.msg))
+	case spinMsg:
+		return m, m.update.step(&m.msg)
 	case portsMsg:
 		m.listeners = msg
 		return m, after(portsEvery, m.loadPorts)
@@ -493,9 +497,12 @@ func (m *Rightbar) View() string {
 	if prHeight > 0 {
 		panels = append(panels, m.panelBox(prPanel, "[3]─Pull requests", prs, prHeight))
 	}
+	last := prPanel
 	if portsHeight > 0 {
 		panels = append(panels, m.panelBox(portsPanel, "[4]─Ports", portList, portsHeight))
+		last = portsPanel
 	}
+	panels[len(panels)-1] = m.update.inBorder(panels[len(panels)-1], m.width, m.panel == last && !m.blurred)
 	footer := m.msg
 	if footer == "" {
 		footer = "⏎ open · r refresh · tab next panel"

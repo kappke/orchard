@@ -34,6 +34,8 @@ go build -o ~/.local/bin/orchard ./cmd/orchard
 orchard                      # from a plain terminal (not inside tmux)
 ```
 
+`orchard update` (or "Update orchard" in the `C-p` palette) pulls the clone it was built from, rebuilds it in place of the running binary and restarts the sidebar and rightbar on it (`orchard update <dir>` when the binary was built with `-trimpath`).
+
 On every start, `orchard` sets up every account dir from the config, plus `$CLAUDE_CONFIG_DIR` when it's set (writing only what is missing or points at another binary; `orchard install` does the same by hand):
 - status hooks in `settings.json` (backed up to `settings.json.orchard.bak` before each change)
 - allow rules for `orchard list`, `spawn`, `send` and `report`, so agents can delegate without a permission prompt

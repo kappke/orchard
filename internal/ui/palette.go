@@ -61,6 +61,9 @@ type Palette struct {
 	// defaults to the one the config picks for the folder.
 	chatDir string
 	account string
+
+	updating bool // "Update orchard" is running; enter backgrounds it
+	spin     int
 }
 
 type paletteItem struct {
@@ -128,6 +131,10 @@ func (p *Palette) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case configErrMsg:
 		first, _, _ := strings.Cut(msg.err.Error(), "\n")
 		return p, p.confirm("config error: "+first+" · edit again?", p.editConfig)
+	case spinMsg:
+		if p.updating {
+			return p, p.updateTick()
+		}
 	case doneMsg:
 		if msg.err != nil {
 			first, _, _ := strings.Cut(msg.err.Error(), "\n")
@@ -175,6 +182,11 @@ func (p *Palette) mouse(msg tea.MouseMsg) tea.Cmd {
 
 func (p *Palette) key(k tea.KeyMsg) tea.Cmd {
 	switch {
+	case p.updating:
+		if k.Type == tea.KeyEnter || k.Type == tea.KeyEsc || k.Type == tea.KeyCtrlC {
+			return tea.Quit
+		}
+		return nil
 	case p.onYes != nil:
 		yes := p.onYes
 		p.onYes, p.prompt = nil, ""
@@ -755,6 +767,9 @@ func (p *Palette) View() string {
 	}
 	if p.msg != "" {
 		footer = p.msg
+	}
+	if p.updating {
+		footer, count = spinner(p.spin)+" updating orchard… · enter background", ""
 	}
 	lines = append(lines, fill(dimStyle.Render(truncate(footer, w-len(count)-1)), dimStyle.Render(count), w, noCursor))
 

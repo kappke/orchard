@@ -16,6 +16,7 @@ import (
 	"orchard/internal/hooks"
 	"orchard/internal/launch"
 	"orchard/internal/routine"
+	"orchard/internal/selfupdate"
 	"orchard/internal/tmux"
 	"orchard/internal/ui"
 	"orchard/internal/workspace"
@@ -35,6 +36,8 @@ const usage = `orchard — tmux project/worktree sidebar
   orchard restore          recreate the saved sessions missing from the work server,
                            resuming their Claude conversations (automatic when
                            orchard starts a fresh work server)
+  orchard update [<dir>]   git pull the clone orchard was built from and rebuild
+                           it in place of this binary
 
 For agents (work across repos by delegating):
   orchard list [--json]                     repos, worktrees, sessions and Claude status
@@ -81,6 +84,14 @@ func run(args []string) error {
 	// Run detached by the Stop hook; needs no config.
 	if cmd == "routine" && len(args) == 4 && args[1] == "reap" {
 		return routine.Reap(args[2], args[3])
+	}
+
+	// Before the config loads, so a broken config can't block the fix.
+	if cmd == "update" {
+		if len(args) > 2 {
+			return fmt.Errorf("usage: orchard update [<clone dir>]")
+		}
+		return selfupdate.Run(strings.Join(args[1:], ""), os.Stdout)
 	}
 
 	// First run: write the config with its defaults, so there is a file to
@@ -236,7 +247,7 @@ func install(cfg *config.Config, remove, auto bool) error {
 		return err
 	}
 	exe, _ = filepath.EvalSymlinks(exe)
-	if auto && strings.Contains(exe, string(filepath.Separator)+"go-build") {
+	if auto && selfupdate.IsGoRun(exe) {
 		return nil
 	}
 

@@ -11,6 +11,7 @@ import (
 
 	"orchard/internal/config"
 	"orchard/internal/routine"
+	"orchard/internal/selfupdate"
 	"orchard/internal/status"
 )
 
@@ -22,6 +23,7 @@ func (p *Palette) configCommands() []paletteItem {
 	}
 	items := []paletteItem{
 		cmd("Edit config ("+tildePath(config.Path())+")", p.editConfig),
+		cmd("Update orchard (git pull + build)", p.update),
 		{name: "New routine…", glyph: primaryStyle.Render("›"), style: primaryStyle, act: p.newRoutine},
 	}
 	if len(p.cfg.Routines) > 0 {
@@ -34,6 +36,32 @@ func (p *Palette) configCommands() []paletteItem {
 		items = append(items, cmd("Routine runs", func() tea.Cmd { return p.pick("runs", p.executionItems("")) }))
 	}
 	return items
+}
+
+// update starts `orchard update` detached and shows a spinner until it
+// ends; enter leaves it running in the background, with the sidebar showing
+// it from then on.
+func (p *Palette) update() tea.Cmd {
+	if err := selfupdate.Start(); err != nil {
+		p.msg = "error: " + err.Error()
+		return nil
+	}
+	p.updating = true
+	return spinTick()
+}
+
+func (p *Palette) updateTick() tea.Cmd {
+	switch s := selfupdate.Load(); s.Phase {
+	case selfupdate.Running:
+		p.spin++
+		return spinTick()
+	case selfupdate.Done:
+		return tea.Quit
+	default:
+		p.updating = false
+		p.msg = "error: " + s.Err
+		return nil
+	}
 }
 
 // edit opens path in the configured editor inside the popup; done turns the

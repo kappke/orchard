@@ -1,0 +1,76 @@
+package ui
+
+import (
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"orchard/internal/selfupdate"
+)
+
+var spinFrames = []string{"|", "/", "-", "\\"}
+
+func spinner(i int) string { return spinFrames[i%len(spinFrames)] }
+
+func spinTick() tea.Cmd {
+	return tea.Tick(120*time.Millisecond, func(time.Time) tea.Msg { return spinMsg{} })
+}
+
+// updateWatch follows a detached `orchard update` for the sidebar and the
+// rightbar footers: a spinner while it runs, then its outcome, once.
+type updateWatch struct {
+	running bool
+	spin    int
+	seen    time.Time // end of the last update reported
+}
+
+// Updates that ended just before start are reported too: the update
+// restarts the bars right after it ends.
+func newUpdateWatch() updateWatch { return updateWatch{seen: time.Now().Add(-30 * time.Second)} }
+
+// check is called from a slow poll; it starts the spinner when an update
+// is running.
+func (u *updateWatch) check(msg *string) tea.Cmd {
+	if u.running {
+		return nil
+	}
+	return u.step(msg)
+}
+
+// step advances the spinner on each spinMsg, and puts the outcome in msg
+// once the update ends.
+func (u *updateWatch) step(msg *string) tea.Cmd {
+	s := selfupdate.Load()
+	if s.Phase == selfupdate.Running {
+		u.running = true
+		u.spin++
+		return spinTick()
+	}
+	u.running = false
+	if s.Ended.After(u.seen) {
+		u.seen = s.Ended
+		*msg = "orchard updated"
+		if s.Phase == selfupdate.Failed {
+			*msg = "error: update: " + s.Err
+		}
+	}
+	return nil
+}
+
+// inBorder writes the spinner into the bottom border of b, the last box
+// of a bar, while an update runs.
+func (u *updateWatch) inBorder(b string, width int, focused bool) string {
+	i := strings.LastIndex(b, "\n")
+	if !u.running || i < 0 {
+		return b
+	}
+	style := borderStyle
+	if focused {
+		style = focusStyle
+	}
+	inner := max(width-2, 0)
+	label := truncate(" "+spinner(u.spin)+" updating orchard… ", max(inner-1, 0))
+	return b[:i+1] + style.Render("╰─") + label + style.Render(strings.Repeat("─", max(inner-1-lipgloss.Width(label), 0))+"╯")
+}

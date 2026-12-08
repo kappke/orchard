@@ -142,17 +142,20 @@ func RenameSession(srv tmux.Server, from, to string) error {
 }
 
 // Detach runs `orchard <args>` in its own session, so it outlives the
-// caller (a popup, a hook).
-func Detach(args ...string) {
+// caller (a popup, a hook), and returns its pid (0 when it didn't start).
+func Detach(args ...string) (pid int) {
 	exe, err := os.Executable()
 	if err != nil {
-		return
+		return 0
 	}
 	cmd := exec.Command(exe, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if cmd.Start() == nil {
-		_ = cmd.Process.Release()
+	if cmd.Start() != nil {
+		return 0
 	}
+	pid = cmd.Process.Pid
+	_ = cmd.Process.Release()
+	return pid
 }
 
 func withoutVar(env []string, name string) []string {
