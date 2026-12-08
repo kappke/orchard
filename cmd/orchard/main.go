@@ -14,6 +14,7 @@ import (
 	"orchard/internal/hooks"
 	"orchard/internal/launch"
 	"orchard/internal/routine"
+	"orchard/internal/tmux"
 	"orchard/internal/ui"
 	"orchard/internal/workspace"
 )
@@ -28,6 +29,9 @@ const usage = `orchard — tmux project/worktree sidebar
   orchard install          set up every configured CLAUDE_CONFIG_DIR: status hooks,
                            allow rules for the agent commands, orchard-delegate skill
   orchard uninstall        remove all of that again
+  orchard restore          recreate the saved sessions missing from the work server,
+                           resuming their Claude conversations (automatic when
+                           orchard starts a fresh work server)
 
 For agents (work across repos by delegating):
   orchard list [--json]                     repos, worktrees, sessions and Claude status
@@ -66,7 +70,7 @@ func run(args []string) error {
 	// Hooks must stay fast and never fail Claude, so skip config loading.
 	if cmd == "hook" {
 		if len(args) == 2 {
-			fmt.Print(delegate.Hook(args[1]))
+			fmt.Print(delegate.Hook(args[1], delegate.ReadHookInput(os.Stdin)))
 		}
 		return nil
 	}
@@ -142,6 +146,15 @@ func run(args []string) error {
 			return fmt.Errorf("usage: orchard chat-name <session> <account> <text>")
 		}
 		return workspace.RenameChat(cfg, args[1], args[2], args[3])
+	case "restore":
+		restored, err := workspace.Restore(cfg, tmux.Server{Socket: cfg.Socket})
+		for _, name := range restored {
+			fmt.Println("restored", name)
+		}
+		if err == nil && len(restored) == 0 {
+			fmt.Println("nothing to restore")
+		}
+		return err
 	case "sidebar-width":
 		if len(args) == 2 && args[1] == "save" {
 			return launch.SaveWidth()

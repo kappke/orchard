@@ -33,6 +33,14 @@ func EnsureWith(cfg *config.Config, srv tmux.Server, name, dir string, acct conf
 	if srv.Sessions()[name] {
 		return false, nil
 	}
+	windows := cfg.Windows
+	if claudeCmd != "" {
+		windows = withClaudeCmd(windows, claudeCmd)
+	}
+	return true, create(srv, name, dir, acct, windows)
+}
+
+func create(srv tmux.Server, name, dir string, acct config.Account, windows []config.Window) error {
 	// Claude reads MCP servers and project state from ~/.claude.json only
 	// when CLAUDE_CONFIG_DIR is unset; set to ~/.claude it switches to
 	// ~/.claude/.claude.json, which `claude mcp add` never wrote to.
@@ -40,12 +48,17 @@ func EnsureWith(cfg *config.Config, srv tmux.Server, name, dir string, acct conf
 	if !acct.IsDefaultDir() {
 		env["CLAUDE_CONFIG_DIR"] = acct.Dir
 	}
-	windows := cfg.Windows
-	if claudeCmd != "" {
-		windows = append([]config.Window(nil), windows...)
-		windows[ClaudeWindow(windows)].Cmd = claudeCmd
+	return srv.Create(name, dir, env, windows)
+}
+
+// withClaudeCmd copies windows with cmd in the Claude window.
+func withClaudeCmd(windows []config.Window, cmd string) []config.Window {
+	if len(windows) == 0 {
+		return windows
 	}
-	return true, srv.Create(name, dir, env, windows)
+	windows = append([]config.Window(nil), windows...)
+	windows[ClaudeWindow(windows)].Cmd = cmd
+	return windows
 }
 
 // ClaudeWindow is the index of the window running Claude: the first whose

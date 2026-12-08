@@ -16,6 +16,7 @@ import (
 	"orchard/internal/routine"
 	"orchard/internal/status"
 	"orchard/internal/tmux"
+	"orchard/internal/workspace"
 )
 
 const (
@@ -102,6 +103,10 @@ func create(cfg *config.Config, outer tmux.Server) error {
 		home, _ := os.UserHomeDir()
 		if err := inner.NewSession("-d", "-s", homeSession, "-c", home); err != nil {
 			return err
+		}
+		// A fresh work server: bring back what the last one ran.
+		if _, err := workspace.Restore(cfg, inner); err != nil {
+			fmt.Fprintln(os.Stderr, "orchard: restoring sessions:", err)
 		}
 	}
 	// Killing the session the inner client shows must not detach it, or the

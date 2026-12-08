@@ -1,0 +1,76 @@
+package workspace
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"orchard/internal/config"
+	"orchard/internal/inbox"
+	"orchard/internal/status"
+	"orchard/internal/testenv"
+	"orchard/internal/tmux"
+)
+
+func TestSnapshotRestore(t *testing.T) {
+	e := testenv.New(t)
+	srv := tmux.Server{Socket: "work"}
+	cfg := &config.Config{Windows: []config.Window{{Name: "ai", Cmd: "claude"}, {Name: "term"}}}
+	api := filepath.Join(e.Home, "api")
+	gone := filepath.Join(e.Home, "gone")
+	for _, d := range []string{api, gone} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, dir := range map[string]string{"api": api, "child": api, "shell": e.Home, "gone": gone, "nightly": e.Home} {
+		if err := create(srv, name, dir, config.Account{Dir: "~/.claude"}, []config.Window{{Name: "term"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = status.Save(status.Key("work", "api"), status.State{State: status.Idle, Claude: "c-api"})
+	_ = status.Save(status.Key("work", "child"), status.State{State: status.Idle, Claude: "c-child", Config: "/cfg/work"})
+	_ = inbox.SaveMeta(status.Key("work", "child"), inbox.Meta{Parent: status.Key("work", "api"), Branch: "feat"})
+	_ = inbox.SaveMeta(status.Key("work", "nightly"), inbox.Meta{Routine: "nightly"})
+	if err := SaveSnapshot(srv); err != nil {
+		t.Fatal(err)
+	}
+
+	// The server dies (and a reboot clears the runtime dir); the snapshot
+	// must outlive both.
+	_ = exec.Command("tmux", "-S", e.SocketPath("work"), "kill-server").Run()
+	testenv.WaitFor(t, 5*time.Second, "the server to stop", func() bool { return len(srv.Sessions()) == 0 })
+	if err := SaveSnapshot(srv); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.RemoveAll(status.Dir())
+	_ = os.RemoveAll(gone)
+
+	restored, err := Restore(cfg, srv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(restored, " "); got != "api child shell" {
+		t.Fatalf("restored %q", got)
+	}
+	testenv.WaitFor(t, 5*time.Second, "both Claudes to resume", func() bool { return len(e.ClaudeRuns()) == 2 })
+	if got := strings.Join(e.ClaudeRuns(), " | "); !strings.Contains(got, "--resume c-api") || !strings.Contains(got, "--resume c-child") {
+		t.Fatalf("claude runs = %q", got)
+	}
+	env, _ := srv.Output("show-environment", "-t", "=child", "CLAUDE_CONFIG_DIR")
+	if env != "CLAUDE_CONFIG_DIR=/cfg/work" {
+		t.Errorf("child env = %q", env)
+	}
+	if _, err := srv.Output("show-environment", "-t", "=api", "CLAUDE_CONFIG_DIR"); err == nil {
+		t.Error("api got CLAUDE_CONFIG_DIR for the default account")
+	}
+	if m, _ := inbox.LoadMeta(status.Key("work", "child")); m.Parent != "work/api" || m.Branch != "feat" {
+		t.Errorf("child meta = %+v", m)
+	}
+	if again, _ := Restore(cfg, srv); len(again) != 0 {
+		t.Errorf("second restore created %v", again)
+	}
+}

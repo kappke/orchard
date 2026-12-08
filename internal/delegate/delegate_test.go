@@ -91,7 +91,7 @@ func TestFirstLine(t *testing.T) {
 
 func TestHookOutsideTmux(t *testing.T) {
 	testenv.New(t)
-	if out := Hook("working"); out != "" {
+	if out := Hook("working", HookInput{}); out != "" {
 		t.Fatalf("Hook = %q", out)
 	}
 	if len(status.ReadAll()) != 0 {
@@ -104,22 +104,27 @@ func TestHookStates(t *testing.T) {
 	pane := f.Session(socket, "api", "")
 	f.Inside(socket, pane)
 
-	Hook("idle")
-	if s, _ := status.Read(key("api")); s.State != status.Idle || s.Pane != pane {
+	t.Setenv("CLAUDE_CONFIG_DIR", "/cfg/work")
+	Hook("idle", HookInput{SessionID: "c-1"})
+	if s, _ := status.Read(key("api")); s.State != status.Idle || s.Pane != pane || s.Claude != "c-1" || s.Config != "/cfg/work" {
 		t.Fatalf("after idle: %+v", s)
 	}
-	Hook("stop")
+	// Events without an id keep the recorded one.
+	Hook("stop", HookInput{})
+	if s, _ := status.Read(key("api")); s.Claude != "c-1" {
+		t.Fatalf("id lost: %+v", s)
+	}
 	if n := f.Notifications(); len(n) != 0 {
 		t.Fatalf("stop after idle notified: %v", n)
 	}
 
-	Hook("working")
-	Hook("waiting")
-	Hook("waiting")
+	Hook("working", HookInput{})
+	Hook("waiting", HookInput{})
+	Hook("waiting", HookInput{})
 	if n := f.Notifications(); len(n) != 1 || !strings.Contains(n[0], "api needs you") {
 		t.Fatalf("waiting notifications = %v", n)
 	}
-	Hook("stop")
+	Hook("stop", HookInput{})
 	if s, _ := status.Read(key("api")); s.State != status.Idle {
 		t.Fatalf("after stop: %+v", s)
 	}
@@ -127,7 +132,7 @@ func TestHookStates(t *testing.T) {
 		t.Fatalf("stop notifications = %v", n)
 	}
 
-	Hook("end")
+	Hook("end", HookInput{})
 	if _, ok := status.Read(key("api")); ok {
 		t.Fatal("state kept after end")
 	}
@@ -139,7 +144,7 @@ func TestHookStopDeliversQueuedMessages(t *testing.T) {
 	_ = inbox.Put(key("api"), inbox.Message{From: "lead", Text: "use v2"})
 
 	var decision map[string]string
-	if err := json.Unmarshal([]byte(Hook("stop")), &decision); err != nil {
+	if err := json.Unmarshal([]byte(Hook("stop", HookInput{})), &decision); err != nil {
 		t.Fatal(err)
 	}
 	if decision["decision"] != "block" || !strings.Contains(decision["reason"], "use v2") {
@@ -151,7 +156,7 @@ func TestHookStopDeliversQueuedMessages(t *testing.T) {
 	if inbox.Count(key("api")) != 0 {
 		t.Fatal("message left in the inbox")
 	}
-	if Hook("stop") != "" {
+	if Hook("stop", HookInput{}) != "" {
 		t.Fatal("message delivered twice")
 	}
 }

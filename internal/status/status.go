@@ -20,7 +20,9 @@ const (
 
 type State struct {
 	State   string    `json:"state"`
-	Pane    string    `json:"pane,omitempty"` // tmux pane Claude runs in
+	Pane    string    `json:"pane,omitempty"`       // tmux pane Claude runs in
+	Claude  string    `json:"claude,omitempty"`     // Claude Code session id, for --resume
+	Config  string    `json:"config_dir,omitempty"` // CLAUDE_CONFIG_DIR Claude runs with
 	Updated time.Time `json:"updated"`
 }
 
@@ -44,10 +46,16 @@ func file(key string) string {
 }
 
 func Write(key, state, pane string) error {
+	return Save(key, State{State: state, Pane: pane})
+}
+
+// Save writes s as the session's state, stamped with the current time.
+func Save(key string, s State) error {
 	if err := os.MkdirAll(Dir(), 0o700); err != nil {
 		return err
 	}
-	data, _ := json.Marshal(State{State: state, Pane: pane, Updated: time.Now()})
+	s.Updated = time.Now()
+	data, _ := json.Marshal(s)
 	tmp := file(key) + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err

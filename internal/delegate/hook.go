@@ -2,6 +2,7 @@ package delegate
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 
 	"orchard/internal/inbox"
@@ -17,13 +18,32 @@ func reapLater(key, pane string) {
 	workspace.Detach("routine", "reap", key, pane)
 }
 
+// HookInput is the part of the JSON Claude Code passes hooks on stdin that
+// orchard uses.
+type HookInput struct {
+	SessionID string `json:"session_id"`
+}
+
+// ReadHookInput parses a hook's stdin; anything unreadable yields the zero
+// value. A terminal is not read, so a hand-run hook doesn't wait for input.
+func ReadHookInput(f *os.File) HookInput {
+	var in HookInput
+	if fi, err := f.Stat(); err != nil || fi.Mode()&os.ModeCharDevice != 0 {
+		return in
+	}
+	r := io.Reader(f)
+	data, _ := io.ReadAll(io.LimitReader(r, 1<<20))
+	_ = json.Unmarshal(data, &in)
+	return in
+}
+
 // Hook handles `orchard hook <event>` from Claude Code and returns what to
 // print on stdout (a Stop decision) or "". It never loads config and never
 // fails: a broken hook must not break Claude.
 //
 // Events: idle (session start), working, waiting, stop (turn finished),
 // end (session closed).
-func Hook(event string) string {
+func Hook(event string, in HookInput) string {
 	socket, session, ok := tmux.CurrentSession()
 	if !ok {
 		return ""
@@ -32,6 +52,15 @@ func Hook(event string) string {
 	pane := os.Getenv("TMUX_PANE")
 	prev, _ := status.Read(key)
 	srv := tmux.Server{Socket: socket}
+	// The Claude session id survives in the status so the snapshot can
+	// resume it after the server dies (workspace.SaveSnapshot).
+	claude := in.SessionID
+	if claude == "" {
+		claude = prev.Claude
+	}
+	write := func(state string) {
+		_ = status.Save(key, status.State{State: state, Pane: pane, Claude: claude, Config: os.Getenv("CLAUDE_CONFIG_DIR")})
+	}
 
 	switch event {
 	case "end":
@@ -39,11 +68,11 @@ func Hook(event string) string {
 	case "stop":
 		// Pending messages become Claude's next instruction instead of stopping.
 		if msgs := inbox.Take(key); len(msgs) > 0 {
-			_ = status.Write(key, status.Working, pane)
+			write(status.Working)
 			out, _ := json.Marshal(map[string]string{"decision": "block", "reason": inbox.Format(msgs)})
 			return string(out)
 		}
-		_ = status.Write(key, status.Idle, pane)
+		write(status.Idle)
 		// A routine's session closes once Claude is done, unless the user is
 		// watching it (then they've taken over).
 		if meta, ok := inbox.LoadMeta(key); ok && meta.Routine != "" && !srv.Watched(session) {
@@ -54,12 +83,12 @@ func Hook(event string) string {
 			notify.Send("orchard: "+session+" finished", "Claude is done and waiting for you.")
 		}
 	case status.Waiting:
-		_ = status.Write(key, status.Waiting, pane)
+		write(status.Waiting)
 		if prev.State != status.Waiting && !srv.Watched(session) {
 			notify.Send("orchard: "+session+" needs you", "Claude is waiting for a permission or an answer.")
 		}
 	default:
-		_ = status.Write(key, event, pane)
+		write(event)
 	}
 	return ""
 }

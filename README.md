@@ -77,6 +77,7 @@ Clicking a pane with the mouse also moves focus. In the sidebar a click opens th
   | UserPromptSubmit, PostToolUse | working |
   | PermissionRequest, Notification (`permission_prompt`, `elicitation_dialog`) | waiting |
   | SessionEnd | removed |
+- **Restore.** The sidebar saves the running sessions every 2s to `~/.local/state/orchard/sessions/<socket>.json`: folder, Claude conversation id (from the hooks), Claude account and parent session. When `orchard` starts a fresh work server (after `tmux kill-server`, a crash or a reboot), it recreates those sessions and resumes each Claude with `claude --resume <id>`. Claude windows with no recorded conversation get a plain shell; sessions whose folder is gone and routine sessions are skipped. `orchard restore` does the same for sessions missing from a running server.
 
 ## Agents working across repos
 

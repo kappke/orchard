@@ -181,6 +181,7 @@ func (m *Model) scan() tea.Cmd {
 func (m *Model) snapshot() tea.Cmd {
 	srv := m.srv
 	return func() tea.Msg {
+		_ = workspace.SaveSnapshot(srv)
 		snap := snapshotMsg{sessions: srv.Sessions(), states: status.ReadAll()}
 		snap.parents, snap.unread = loadInbox(srv, snap.sessions)
 		if tty := innerClient(); tty != "" {
