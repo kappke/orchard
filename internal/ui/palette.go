@@ -13,6 +13,7 @@ import (
 	"orchard/internal/config"
 	"orchard/internal/git"
 	"orchard/internal/launch"
+	"orchard/internal/routine"
 	"orchard/internal/status"
 	"orchard/internal/tmux"
 	"orchard/internal/workspace"
@@ -32,11 +33,14 @@ type Palette struct {
 	parents  map[string]string
 	current  string
 
+	executions []routine.Execution // past routine runs, newest first
+
 	query          string
 	cursor, offset int
 	width, height  int
 
 	ask     string // label of the text asked before an action runs
+	askHint string // footer while asking: what to type
 	input   string
 	onInput func(string) tea.Cmd
 	prompt  string // confirmation question
@@ -85,6 +89,8 @@ type paletteSnapshot struct {
 	paths    map[string]string
 	parents  map[string]string // spawned session → session that spawned it
 	current  string
+
+	executions []routine.Execution
 }
 
 func RunPalette(cfg *config.Config) error {
@@ -97,7 +103,8 @@ func (p *Palette) Init() tea.Cmd {
 	srv, roots, prune := p.srv, p.cfg.Roots, p.cfg.Prune
 	return tea.Batch(
 		func() tea.Msg {
-			snap := paletteSnapshot{sessions: srv.Sessions(), states: status.ReadAll(), paths: srv.SessionPaths()}
+			snap := paletteSnapshot{sessions: srv.Sessions(), states: status.ReadAll(), paths: srv.SessionPaths(),
+				executions: routine.LoadExecutions()}
 			snap.parents, _ = loadInbox(srv, snap.sessions)
 			if tty := innerClient(); tty != "" {
 				snap.current = srv.ClientSession(tty)
@@ -114,9 +121,12 @@ func (p *Palette) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		p.width, p.height = msg.Width, msg.Height
 	case paletteSnapshot:
 		p.sessions, p.states, p.paths, p.current = msg.sessions, msg.states, msg.paths, msg.current
-		p.parents = msg.parents
+		p.parents, p.executions = msg.parents, msg.executions
 	case reposMsg:
 		p.repos = msg
+	case configErrMsg:
+		first, _, _ := strings.Cut(msg.err.Error(), "\n")
+		return p, p.confirm("config error: "+first+" · edit again?", p.editConfig)
 	case doneMsg:
 		if msg.err != nil {
 			first, _, _ := strings.Cut(msg.err.Error(), "\n")
@@ -133,9 +143,9 @@ func (p *Palette) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return p, nil
 }
 
-// listTop is the screen line of the first list line: below the top border,
-// the query line and its rule.
-const listTop = 3
+// listTop is the screen line of the first list line: below the query line
+// and its rule.
+const listTop = 2
 
 // mouse: hovering highlights an item, a click runs it, the wheel moves the
 // cursor. Ignored while a prompt or confirmation is open.
@@ -175,10 +185,10 @@ func (p *Palette) key(k tea.KeyMsg) tea.Cmd {
 		switch k.Type {
 		case tea.KeyEnter:
 			submit := p.onInput
-			p.onInput, p.chatDir = nil, ""
+			p.onInput, p.chatDir, p.askHint = nil, "", ""
 			return submit(strings.TrimSpace(p.input))
 		case tea.KeyEsc:
-			p.onInput, p.chatDir = nil, ""
+			p.onInput, p.chatDir, p.askHint = nil, "", ""
 		case tea.KeyTab, tea.KeyShiftTab:
 			p.cycleAccount(k.Type == tea.KeyTab)
 		case tea.KeyBackspace:
@@ -203,7 +213,7 @@ func (p *Palette) key(k tea.KeyMsg) tea.Cmd {
 		return tea.Quit
 	case "ctrl+p":
 	case "enter":
-		if p.cursor < len(items) {
+		if p.cursor < len(items) && items[p.cursor].act != nil {
 			p.msg = ""
 			return items[p.cursor].act()
 		}
@@ -241,7 +251,7 @@ func (p *Palette) key(k tea.KeyMsg) tea.Cmd {
 // askFor shows an input line (prefilled with initial) and runs submit with
 // the answer.
 func (p *Palette) askFor(label, initial string, submit func(string) tea.Cmd) tea.Cmd {
-	p.ask, p.input, p.onInput = label, initial, submit
+	p.ask, p.input, p.onInput, p.askHint = label, initial, submit, ""
 	return nil
 }
 
@@ -457,6 +467,7 @@ func (p *Palette) commands() []paletteItem {
 			}
 		}
 	}
+	items = append(items, p.configCommands()...)
 	return append(items,
 		cmd("Focus sessions [1]", focus("sidebar", "1")),
 		cmd("Focus repos [2]", focus("sidebar", "2")),
@@ -469,10 +480,13 @@ func (p *Palette) commands() []paletteItem {
 }
 
 // pick shows items as a searchable sub-list headed by label; picking one
-// leaves the sub-list and runs its action.
+// leaves the sub-list and runs its action. Items without one only inform.
 func (p *Palette) pick(label string, items []paletteItem) tea.Cmd {
 	for i, it := range items {
 		act := it.act
+		if act == nil {
+			continue
+		}
 		items[i].act = func() tea.Cmd {
 			p.sub = nil
 			return act()
@@ -649,17 +663,18 @@ func tailFit(s string, n int) string {
 	return "…" + string(r)
 }
 
-// listHeight is the number of list lines: borders, the query line, its rule
-// and the footer take five.
-func (p *Palette) listHeight() int { return max(p.height-5, 1) }
+// listHeight is the number of list lines: the query line, its rule and the
+// footer take three.
+func (p *Palette) listHeight() int { return max(p.height-3, 1) }
 
-// View: the query line and a rule, the list, then a key hint line, all in
-// one box.
+// View: the query line and a rule, the list, then a key hint line. The box
+// around it is the popup's own border (outer.tmux.conf), so it also frames
+// the editor that "Edit config" runs in the popup.
 func (p *Palette) View() string {
 	if p.width == 0 {
 		return ""
 	}
-	w := p.width - 4 // borders and a space of padding on each side
+	w := p.width - 2 // a space of padding on each side
 	h := p.listHeight()
 	var lines []string
 	switch {
@@ -701,7 +716,7 @@ func (p *Palette) View() string {
 	case p.onInput != nil && p.chatDir != "" && len(p.cfg.Accounts) > 1:
 		footer = "enter start · tab account · esc back"
 	case p.onInput != nil:
-		footer = "enter ok · esc back"
+		footer = p.inputFooter()
 	case p.onYes != nil:
 		footer = "y yes · any other key no"
 	}
@@ -717,7 +732,7 @@ func (p *Palette) View() string {
 	for i, l := range lines {
 		lines[i] = " " + l
 	}
-	return box(" orchard ", lines, p.width, p.height, true, 0, 0)
+	return strings.Join(lines, "\n")
 }
 
 // renderList draws the items that fit in h lines around the cursor, with

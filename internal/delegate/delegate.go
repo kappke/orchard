@@ -69,17 +69,25 @@ type target struct {
 	accountPath string
 }
 
+// Spawned is the session a spawn started, or sent its brief to when it was
+// already open.
+type Spawned struct {
+	Session string
+	Existed bool
+}
+
 // Spawn opens a session for repo (in a new or existing worktree for the
 // branch, or the main checkout with Here) and starts Claude on the brief.
 // If that session already exists, the brief is sent to it as a message.
-func (o *Orchard) Spawn(opts SpawnOpts) error {
+func (o *Orchard) Spawn(opts SpawnOpts) (Spawned, error) {
 	if strings.TrimSpace(opts.Brief) == "" {
-		return errors.New("empty brief")
+		return Spawned{}, errors.New("empty brief")
 	}
 	t, err := o.target(opts)
 	if err != nil {
-		return err
+		return Spawned{}, err
 	}
+	spawned := Spawned{Session: t.session}
 
 	parent := ""
 	if opts.Routine == "" {
@@ -92,27 +100,28 @@ func (o *Orchard) Spawn(opts SpawnOpts) error {
 		if opts.Routine != "" {
 			from = "routine " + opts.Routine
 		}
+		spawned.Existed = true
 		if err := o.deliver(t.session, from, brief, false); err != nil {
-			return err
+			return spawned, err
 		}
 		fmt.Fprintf(o.Out, "session %s already exists; sent the brief to it as a message\n", t.session)
-		return nil
+		return spawned, nil
 	}
 
 	briefPath, err := writeBrief(o.key(t.session), brief)
 	if err != nil {
-		return err
+		return spawned, err
 	}
 	cmd := "claude \"$(cat " + workspace.ShellQuote(briefPath) + ")\""
 	if _, err := workspace.EnsureAt(o.Cfg, o.Srv, t.session, t.dir, t.accountPath, cmd); err != nil {
-		return err
+		return spawned, err
 	}
 	meta := inbox.Meta{Branch: t.branch, Brief: briefPath, Created: time.Now(), Routine: opts.Routine}
 	if parent != "" {
 		meta.Parent = o.key(parent)
 	}
 	if err := inbox.SaveMeta(o.key(t.session), meta); err != nil {
-		return err
+		return spawned, err
 	}
 
 	account, _ := o.Cfg.AccountFor(t.accountPath)
@@ -129,7 +138,7 @@ func (o *Orchard) Spawn(opts SpawnOpts) error {
 		fmt.Fprintf(o.Out, "  branch:   %s\n", t.branch)
 	}
 	fmt.Fprintf(o.Out, "  account:  %s\n", account)
-	return nil
+	return spawned, nil
 }
 
 // target resolves (and creates, when needed) the worktree a spawn runs in.

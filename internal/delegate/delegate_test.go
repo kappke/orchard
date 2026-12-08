@@ -215,7 +215,7 @@ func TestSpawnWorktreeAndReport(t *testing.T) {
 	leadPane := f.Session(socket, "lead", "cat")
 	f.Inside(socket, leadPane)
 
-	if err := f.o.Spawn(SpawnOpts{Repo: "api", Branch: "feat/x", Brief: "add the endpoint"}); err != nil {
+	if _, err := f.o.Spawn(SpawnOpts{Repo: "api", Branch: "feat/x", Brief: "add the endpoint"}); err != nil {
 		t.Fatal(err)
 	}
 	const child = "api/feat-x"
@@ -240,7 +240,7 @@ func TestSpawnWorktreeAndReport(t *testing.T) {
 
 	// Spawning again sends the brief to the running session instead.
 	f.out.Reset()
-	if err := f.o.Spawn(SpawnOpts{Repo: "api", Branch: "feat/x", Brief: "also docs"}); err != nil {
+	if _, err := f.o.Spawn(SpawnOpts{Repo: "api", Branch: "feat/x", Brief: "also docs"}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(f.out.String(), "already exists") || inbox.Count(key(child)) != 1 {
@@ -270,7 +270,7 @@ func TestSpawnErrors(t *testing.T) {
 		"unknown repo":          {Repo: "nope", Here: true, Brief: "b"},
 		"no repo, no directory": {Session: "s", Brief: "b"},
 	} {
-		if err := f.o.Spawn(opts); err == nil {
+		if _, err := f.o.Spawn(opts); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 	}

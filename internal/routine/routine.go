@@ -23,13 +23,24 @@ import (
 	"orchard/internal/tmux"
 )
 
-// Run starts r now.
+// Run starts r now, recording the run in the history.
 func Run(cfg *config.Config, out io.Writer, r config.Routine, now time.Time) error {
+	spawned, err := spawn(cfg, out, r, now)
+	saveLastRun(r.Name, now, err)
+	e := Execution{Routine: r.Name, Session: spawned.Session, Start: now, Existed: spawned.Existed}
+	if err != nil {
+		e.Error = err.Error()
+	}
+	appendEvent(e)
+	return err
+}
+
+func spawn(cfg *config.Config, out io.Writer, r config.Routine, now time.Time) (delegate.Spawned, error) {
 	brief := r.Brief
 	if r.BriefFile != "" {
 		data, err := os.ReadFile(r.BriefFile)
 		if err != nil {
-			return err
+			return delegate.Spawned{}, err
 		}
 		brief = string(data)
 	}
@@ -39,9 +50,7 @@ func Run(cfg *config.Config, out io.Writer, r config.Routine, now time.Time) err
 	} else {
 		opts.Repo, opts.Branch, opts.Here = r.Repo, Expand(r.Branch, now), r.Branch == ""
 	}
-	err := delegate.New(cfg, out).Spawn(opts)
-	saveLastRun(r.Name, now, err)
-	return err
+	return delegate.New(cfg, out).Spawn(opts)
 }
 
 // Expand fills {date} (2006-01-02) and {time} (1504) in a branch template.
@@ -63,6 +72,27 @@ func Validate(r config.Routine) error {
 		return fmt.Errorf("routine %s: branch needs a repo", r.Name)
 	}
 	return nil
+}
+
+// Where describes the folder a routine runs in.
+func Where(r config.Routine) string {
+	switch {
+	case r.Repo == "":
+		return r.Dir
+	case r.Branch == "":
+		return r.Repo + " (main checkout)"
+	}
+	return r.Repo + " @ " + r.Branch
+}
+
+// Next is the routine's next run after now (zero when its schedule never
+// matches again), or why it can't run.
+func Next(r config.Routine, now time.Time) (time.Time, error) {
+	if err := Validate(r); err != nil {
+		return time.Time{}, err
+	}
+	s, _ := Parse(r.Schedule)
+	return s.Next(now), nil
 }
 
 // LastRun is the outcome of a routine's latest run, kept in
@@ -110,18 +140,11 @@ func List(cfg *config.Config, out io.Writer) error {
 	routines := append([]config.Routine(nil), cfg.Routines...)
 	sort.SliceStable(routines, func(i, j int) bool { return routines[i].Name < routines[j].Name })
 	for _, r := range routines {
-		where := r.Dir
-		if r.Repo != "" {
-			where = r.Repo + " (main checkout)"
-			if r.Branch != "" {
-				where = r.Repo + " @ " + r.Branch
-			}
-		}
 		next := "-"
-		if err := Validate(r); err != nil {
+		if t, err := Next(r, now); err != nil {
 			next = "invalid: " + err.Error()
-		} else if s, _ := Parse(r.Schedule); !s.Next(now).IsZero() {
-			next = s.Next(now).Format("Mon 2006-01-02 15:04")
+		} else if !t.IsZero() {
+			next = t.Format("Mon 2006-01-02 15:04")
 		}
 		last := "never"
 		if lr, ok := runs[r.Name]; ok {
@@ -130,7 +153,7 @@ func List(cfg *config.Config, out io.Writer) error {
 				last += " (failed: " + lr.Error + ")"
 			}
 		}
-		fmt.Fprintf(out, "%s  [%s]  %s\n  next: %s\n  last: %s\n  logs: %s\n", r.Name, r.Schedule, where, next, last, LogDir(r.Name))
+		fmt.Fprintf(out, "%s  [%s]  %s\n  next: %s\n  last: %s\n  logs: %s\n", r.Name, r.Schedule, Where(r), next, last, LogDir(r.Name))
 	}
 	if !DaemonRunning() {
 		fmt.Fprintln(out, "\nthe scheduler is not running; `orchard` starts it, or run `orchard routine daemon`")
@@ -241,6 +264,9 @@ func tick(out io.Writer, minute time.Time) {
 	}
 }
 
+// logTimeLayout names a saved output after its session's start time.
+const logTimeLayout = "2006-01-02T15-04-05"
+
 // LogDir holds the saved output of a routine's runs.
 func LogDir(name string) string {
 	return filepath.Join(config.StateDir(), "routines", strings.ReplaceAll(name, "/", "_"))
@@ -265,11 +291,12 @@ func Reap(key, pane string) error {
 	if out, err := srv.Output("capture-pane", "-p", "-J", "-S", "-", "-t", pane); err == nil {
 		dir := LogDir(meta.Routine)
 		if os.MkdirAll(dir, 0o700) == nil {
-			logPath = filepath.Join(dir, meta.Created.Format("2006-01-02T15-04-05")+".log")
+			logPath = filepath.Join(dir, meta.Created.Format(logTimeLayout)+".log")
 			_ = os.WriteFile(logPath, []byte(out+"\n"), 0o600)
 		}
 	}
 	err := srv.Kill(session)
+	appendEvent(Execution{Routine: meta.Routine, Session: session, End: time.Now(), Log: logPath})
 	status.Remove(key)
 	inbox.Forget(key)
 	body := "Session closed."

@@ -83,11 +83,11 @@ type Setup struct {
 type Routine struct {
 	Name      string `toml:"name"`
 	Schedule  string `toml:"schedule"`
-	Repo      string `toml:"repo"`
-	Branch    string `toml:"branch"`
-	Dir       string `toml:"dir"`
-	Brief     string `toml:"brief"`
-	BriefFile string `toml:"brief_file"`
+	Repo      string `toml:"repo,omitempty"`
+	Branch    string `toml:"branch,omitempty"`
+	Dir       string `toml:"dir,omitempty"`
+	Brief     string `toml:"brief,omitempty"`
+	BriefFile string `toml:"brief_file,omitempty"`
 }
 
 // Routine returns the routine called name.

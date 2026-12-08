@@ -111,7 +111,8 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		return agents.Spawn(delegate.SpawnOpts{Repo: rest[0], Branch: *branch, Here: *here, Brief: text})
+		_, err = agents.Spawn(delegate.SpawnOpts{Repo: rest[0], Branch: *branch, Here: *here, Brief: text})
+		return err
 	case "send":
 		if len(args) < 3 {
 			return fmt.Errorf("usage: orchard send <session> <text>")

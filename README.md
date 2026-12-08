@@ -49,7 +49,7 @@ orchard                      # from a plain terminal (not inside tmux)
 | `<` / `>` | make the sidebar narrower / wider (or drag the border with the mouse) |
 | **`Alt+↑`** / **`Alt+↓`** | switch to the previous / next running session, in sidebar order. Works from the session pane too, and doesn't move focus |
 | **`Alt+B`** / **`Alt+S`** | in a session: focus the sidebar · in the sidebar: hide it · hidden: show and focus it |
-| **`Ctrl+P`** | popup from any pane: fuzzy-jump to a session or worktree; type a question and pick *New chat* to start Claude on it in `chat_dir` (default `~/chats`: Claude Code never remembers trusting `~`); a leading `>` lists commands: *New chat* (in `chat_dir`), *New chat here* (the current session's folder), *New chat in folder…* (with several accounts, `Tab` picks which one the chat opens with, starting from the one the config assigns to its folder; each chat opens named after its first words, and Haiku renames it to a short topic a few seconds later; `chat`, `chat-2`, … without a prompt), new worktree (here or pick a repo), kill the current session, its whole tree (the session that spawned the rest plus everything spawned from it) or a picked one, focus a panel, quit |
+| **`Ctrl+P`** | popup from any pane: fuzzy-jump to a session or worktree; type a question and pick *New chat* to start Claude on it in `chat_dir` (default `~/chats`: Claude Code never remembers trusting `~`); a leading `>` lists commands: *New chat* (in `chat_dir`), *New chat here* (the current session's folder), *New chat in folder…* (with several accounts, `Tab` picks which one the chat opens with, starting from the one the config assigns to its folder; each chat opens named after its first words, and Haiku renames it to a short topic a few seconds later; `chat`, `chat-2`, … without a prompt), new worktree (here or pick a repo), kill the current session, its whole tree (the session that spawned the rest plus everything spawned from it) or a picked one, *Edit config* (opens the config file in your editor, created from the example when missing; a config that no longer parses offers to reopen it), *New routine…*, *Routines*, *Run routine…* and *Routine runs* (see [Routines](#routines)), focus a panel, quit |
 | **`Tab`** / **`Shift+Tab`** | next / previous panel from any pane: `[1]` → `[2]` → session → `[3]` → `[4]`. Apps in sessions never receive Tab |
 
 ## Picking projects
@@ -66,7 +66,7 @@ Clicking a pane with the mouse also moves focus. In the sidebar a click opens th
 
 - **Two tmux servers.** The outer server (`tmux -L orchard`) holds three panes: `orchard ui`, `tmux -L work attach` and `orchard rightbar` (open PRs of the current session's tree via `gh`, and the ports each session's processes listen on). It has no prefix and no status bar, so every key except `Alt+B`, `Tab` and `Ctrl+P` reaches the inner tmux. The inner server starts with orchard's defaults (mouse, focus events, no Esc delay, extended keys, true color, `detach-on-destroy off`, a blue status bar), then loads your own tmux config as tmux would (`/etc/tmux.conf`, `~/.tmux.conf`, `~/.config/tmux/tmux.conf`), so your settings win. `~/.config/orchard/inner.tmux.conf` replaces the defaults entirely. They apply when the inner server starts.
 - **Sessions.** The main worktree's session is named `repo`; a linked worktree's is `repo/<dir>`. `.`, `:` and whitespace become `_`. Each new session gets windows `ai` (`claude`), `term` and `code` (`nvim .`), with `CLAUDE_CONFIG_DIR` set for the session.
-- **Worktrees** created with `w` go to `<repo>.worktrees/<branch>` next to the repo (a `/` in the branch name becomes `-`). `[[setup]]` blocks in the config prepare them: copy files like `.env` from the main checkout, symlink paths, and run a command such as `bun install --frozen-lockfile` (see `config.example.toml`). A failing step is shown, but the session still opens.
+- **Worktrees** created with `w` go to `<repo>.worktrees/<branch>` next to the repo (a `/` in the branch name becomes `-`). `[[setup]]` blocks in the config prepare them: copy files like `.env` from the main checkout, symlink paths, and run a command such as `bun install --frozen-lockfile` (see `internal/config/config.example.toml`). A failing step is shown, but the session still opens.
 - **Refresh.** Sessions and status refresh every 2s. Worktree lists of the repos on screen refresh every 10s, so ones made in a terminal show up on their own. A session matching no known worktree (a fresh spawn) re-lists every repo right away. New repos still need `r`.
 - **Status.** Claude Code hooks call `orchard hook <state>`. It looks up the tmux session of the pane Claude runs in and writes `$XDG_RUNTIME_DIR/orchard/<socket>%2F<session>.json`. The sidebar polls every 2s.
 
@@ -107,7 +107,7 @@ orchard report "done: renamed, redirect added"        # from a spawned session, 
 
 ## Routines
 
-Scheduled Claude sessions. Add `[[routines]]` to the config (see [`config.example.toml`](config.example.toml)):
+Scheduled Claude sessions. Add `[[routines]]` to the config (see [`config.example.toml`](internal/config/config.example.toml)):
 
 ```toml
 [[routines]]
@@ -123,13 +123,15 @@ orchard routine list          # schedules, next and last runs
 orchard routine run deps      # run one now
 ```
 
+The `Ctrl+P` palette does the same from inside orchard: *New routine…* asks for the name, schedule, folder or repo (and branch) and brief, and appends the block to the config (edit it there for a multi-line brief or `brief_file`); *Routines* lists them with their next run (pick one to run it now or see its runs); *Run routine…* runs one now; *Routine runs* lists past runs, newest first, with their status: running (enter switches to its session), done (enter opens the saved output in your editor), failed to start, sent to an already open session, or ended without saved output (killed or closed by hand). Runs are recorded in `~/.local/state/orchard/routine-runs.jsonl`.
+
 When Claude finishes, the routine's session closes by itself and its output is saved to `~/.local/state/orchard/routines/<name>/` (a desktop notification says where). If you're watching the session at that moment, it stays open: you've taken over. Worktrees a routine created are kept.
 
 `orchard` starts the scheduler in the background (`orchard routine daemon`, log in `~/.local/state/orchard/routines.log`). It reloads the config every minute, so new routines apply without a restart. Runs missed while it was down are skipped. If a routine's session is still open, the new brief is sent to it as a message.
 
 ## Config
 
-`~/.config/orchard/config.toml` — see [`config.example.toml`](config.example.toml). The built-in defaults match that file.
+`~/.config/orchard/config.toml` — see [`config.example.toml`](internal/config/config.example.toml). The built-in defaults match that file.
 
 To change the outer layout or keys without rebuilding, copy `internal/launch/outer.tmux.conf` to `~/.config/orchard/outer.tmux.conf`. It's used for new outer sessions (`tmux -L orchard kill-server` to restart).
 

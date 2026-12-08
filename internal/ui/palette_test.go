@@ -1,10 +1,13 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"orchard/internal/config"
+	"orchard/internal/routine"
 )
 
 func TestFuzzy(t *testing.T) {
@@ -67,5 +70,41 @@ func TestPaletteKillsFirst(t *testing.T) {
 				t.Errorf("%s, query %q: got %q, want %q", c.name, query, got, c.want)
 			}
 		}
+	}
+}
+
+func TestPaletteRoutineRuns(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)
+	p := &Palette{
+		cfg:      &config.Config{Socket: "work", Routines: []config.Routine{{Name: "deps", Schedule: "@daily", Brief: "x"}}},
+		sessions: map[string]bool{"routine/deps": true},
+		executions: []routine.Execution{
+			{Routine: "deps", Session: "routine/deps", Start: t0.Add(2 * time.Hour)},
+			{Routine: "deps", Session: "routine/deps", Start: t0.Add(time.Hour)},
+			{Routine: "deps", Session: "routine/deps", Start: t0, End: t0.Add(time.Minute), Log: "/l"},
+			{Routine: "inbox", Start: t0, Error: "boom"},
+		},
+	}
+	p.query = ">routine"
+	var names []string
+	for _, it := range p.items() {
+		names = append(names, it.name)
+	}
+	for _, want := range []string{"New routine…", "Routines", "Run routine…", "Routine runs"} {
+		if !slices.Contains(names, want) {
+			t.Errorf("missing %q in %q", want, names)
+		}
+	}
+
+	var hints []string
+	for _, it := range p.executionItems("") {
+		hints = append(hints, it.hint)
+	}
+	want := []string{"running in routine/deps", "ended, no output saved", "done 09:01 · open output", "failed: boom"}
+	if strings.Join(hints, "|") != strings.Join(want, "|") {
+		t.Errorf("hints %q, want %q", hints, want)
+	}
+	if got := len(p.executionItems("deps")); got != 3 {
+		t.Errorf("deps runs: %d", got)
 	}
 }
