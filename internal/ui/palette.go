@@ -65,6 +65,7 @@ type paletteItem struct {
 	glyph   string
 	section string // header drawn above the item in the unfiltered list
 	running bool
+	pinned  bool           // listed first, in list order, whenever it matches
 	style   lipgloss.Style // of the name (and glyph, for commands)
 	act     func() tea.Cmd
 	pos     []int // matched rune positions in matchText
@@ -278,7 +279,12 @@ func (p *Palette) items() []paletteItem {
 		}
 		out = append(out, it)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].score > out[j].score })
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].pinned || out[j].pinned {
+			return out[i].pinned && !out[j].pinned
+		}
+		return out[i].score > out[j].score
+	})
 	if p.onInput == nil {
 		p.chatDir = ""
 	}
@@ -372,7 +378,45 @@ func (p *Palette) commands() []paletteItem {
 		p.chatDir, p.account = dir, ""
 		return nil
 	}
-	items := []paletteItem{create("New chat", func() tea.Cmd { return chatIn(p.cfg.ChatDir) })}
+	kill := func(name string) tea.Cmd {
+		return p.confirm("kill "+name+"?", func() tea.Cmd { return killSession(p.srv, name) })
+	}
+	// The kills come first, pinned in this order: the current session's tree
+	// (the session that spawned the rest, first, then everything spawned from
+	// it), the current session, any session.
+	var items []paletteItem
+	if tree, _ := sessionTree(p.current, p.sessions, p.parents); len(tree) > 1 {
+		label := fmt.Sprintf("Kill session tree (%s + %d spawned)", tree[0], len(tree)-1)
+		items = append(items, destroy(label, func() tea.Cmd {
+			return p.confirm(fmt.Sprintf("kill %d sessions: %s?", len(tree), strings.Join(tree, ", ")), func() tea.Cmd {
+				// Spawned ones first, so the root goes last.
+				order := slices.Clone(tree)
+				slices.Reverse(order)
+				return killSessions(p.srv, order...)
+			})
+		}))
+	}
+	if p.sessions[p.current] {
+		items = append(items, destroy("Kill current session ("+p.current+")", func() tea.Cmd { return kill(p.current) }))
+	}
+	items = append(items, destroy("Kill session…", func() tea.Cmd {
+		var names []string
+		for name := range p.sessions {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		var sessions []paletteItem
+		for _, name := range names {
+			sessions = append(sessions, paletteItem{name: name,
+				glyph: stateGlyph(true, p.states[status.Key(p.cfg.Socket, name)]),
+				act:   func() tea.Cmd { return kill(name) }})
+		}
+		return p.pick("kill", sessions)
+	}))
+	for i := range items {
+		items[i].pinned = true
+	}
+	items = append(items, create("New chat", func() tea.Cmd { return chatIn(p.cfg.ChatDir) }))
 	if dir := p.paths[p.current]; dir != "" {
 		items = append(items, create("New chat here ("+tildePath(dir)+")", func() tea.Cmd { return chatIn(dir) }))
 	}
@@ -401,39 +445,6 @@ func (p *Palette) commands() []paletteItem {
 				act: func() tea.Cmd { return newWorktree(repo) }})
 		}
 		return p.pick("repo", repos)
-	}))
-	kill := func(name string) tea.Cmd {
-		return p.confirm("kill "+name+"?", func() tea.Cmd { return killSession(p.srv, name) })
-	}
-	if p.sessions[p.current] {
-		items = append(items, destroy("Kill current session ("+p.current+")", func() tea.Cmd { return kill(p.current) }))
-	}
-	// The tree of the current session: the session that spawned the rest,
-	// first, then everything spawned from it.
-	if tree, _ := sessionTree(p.current, p.sessions, p.parents); len(tree) > 1 {
-		label := fmt.Sprintf("Kill session tree (%s + %d spawned)", tree[0], len(tree)-1)
-		items = append(items, destroy(label, func() tea.Cmd {
-			return p.confirm(fmt.Sprintf("kill %d sessions: %s?", len(tree), strings.Join(tree, ", ")), func() tea.Cmd {
-				// Spawned ones first, so the root goes last.
-				order := slices.Clone(tree)
-				slices.Reverse(order)
-				return killSessions(p.srv, order...)
-			})
-		}))
-	}
-	items = append(items, destroy("Kill session…", func() tea.Cmd {
-		var names []string
-		for name := range p.sessions {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		var sessions []paletteItem
-		for _, name := range names {
-			sessions = append(sessions, paletteItem{name: name,
-				glyph: stateGlyph(true, p.states[status.Key(p.cfg.Socket, name)]),
-				act:   func() tea.Cmd { return kill(name) }})
-		}
-		return p.pick("kill", sessions)
 	}))
 	focus := func(role, key string) func() tea.Cmd {
 		return func() tea.Cmd {

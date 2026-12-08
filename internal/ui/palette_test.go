@@ -1,6 +1,11 @@
 package ui
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"orchard/internal/config"
+)
 
 func TestFuzzy(t *testing.T) {
 	if _, _, ok := fuzzy("orc", "web  main"); ok {
@@ -30,6 +35,37 @@ func TestTailFit(t *testing.T) {
 	} {
 		if got := tailFit(c.in, c.n); got != c.want {
 			t.Errorf("tailFit(%q, %d) = %q, want %q", c.in, c.n, got, c.want)
+		}
+	}
+}
+
+func TestPaletteKillsFirst(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		parents map[string]string
+		want    []string
+	}{
+		{"tree", map[string]string{"app/fix": "app"},
+			[]string{"Kill session tree (app + 1 spawned)", "Kill current session (app/fix)", "Kill session…"}},
+		{"no tree", nil,
+			[]string{"Kill current session (app/fix)", "Kill session…"}},
+	} {
+		p := &Palette{
+			cfg:      &config.Config{},
+			sessions: map[string]bool{"app": true, "app/fix": true},
+			parents:  c.parents,
+			paths:    map[string]string{"app/fix": "/tmp"},
+			current:  "app/fix",
+		}
+		for _, query := range []string{">", ">kill"} {
+			p.query = query
+			var got []string
+			for _, it := range p.items()[:len(c.want)] {
+				got = append(got, it.name)
+			}
+			if strings.Join(got, "|") != strings.Join(c.want, "|") {
+				t.Errorf("%s, query %q: got %q, want %q", c.name, query, got, c.want)
+			}
 		}
 	}
 }
