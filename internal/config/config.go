@@ -129,17 +129,15 @@ func StateDir() string {
 func Load() (*Config, error) {
 	c := &Config{}
 	_, err := toml.DecodeFile(Path(), c)
-	missing := errors.Is(err, fs.ErrNotExist)
-	if err != nil && !missing {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	c.applyDefaults(missing)
+	c.applyDefaults()
 	return c, nil
 }
 
-// applyDefaults fills unset fields. The two-account mapping is only assumed
-// when there is no config file at all; an existing file is taken literally.
-func (c *Config) applyDefaults(noFile bool) {
+// applyDefaults fills unset fields: the values config.example.toml lists.
+func (c *Config) applyDefaults() {
 	if len(c.Roots) == 0 {
 		c.Roots = Roots{"~/projects"}
 	}
@@ -172,20 +170,9 @@ func (c *Config) applyDefaults(noFile bool) {
 			{Name: "code", Cmd: c.Editor + " ."},
 		}
 	}
-	if noFile {
-		c.DefaultAccount = "me"
-		c.Accounts = map[string]Account{
-			"me":   {Dir: "~/.claude"},
-			"work": {Dir: "~/.claude-work", Repos: []string{"~/projects/work/**"}},
-		}
-	}
 	if len(c.Accounts) == 0 {
-		dir := os.Getenv("CLAUDE_CONFIG_DIR")
-		if dir == "" {
-			dir = "~/.claude"
-		}
-		c.DefaultAccount = "default"
-		c.Accounts = map[string]Account{"default": {Dir: dir}}
+		c.DefaultAccount = "me"
+		c.Accounts = map[string]Account{"me": {Dir: "~/.claude"}}
 	}
 	if c.DefaultAccount == "" {
 		c.DefaultAccount = c.AccountNames()[0]

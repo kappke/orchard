@@ -131,7 +131,7 @@ When Claude finishes, the routine's session closes by itself and its output is s
 
 ## Config
 
-`~/.config/orchard/config.toml` — see [`config.example.toml`](internal/config/config.example.toml). The built-in defaults match that file.
+`~/.config/orchard/config.toml` — see [`config.example.toml`](internal/config/config.example.toml). `orchard` (or `orchard install`) writes it from that file on the first run: repos under `~/projects`, one Claude account in `~/.claude`. The built-in defaults match that file, so a missing or partial config behaves the same.
 
 To change the outer layout or keys without rebuilding, copy `internal/launch/outer.tmux.conf` to `~/.config/orchard/outer.tmux.conf`. It's used for new outer sessions (`tmux -L orchard kill-server` to restart).
 

@@ -125,8 +125,23 @@ func TestAppendRoutine(t *testing.T) {
 	if len(c.Routines) != 2 || c.Routines[0].Brief != "say \"hi\"\nand bye" || c.Routines[1].Dir != "/h/notes" {
 		t.Fatalf("routines: %+v", c.Routines)
 	}
-	// Seeded from the example, so the default accounts survive.
-	if _, ok := c.Accounts["work"]; !ok || c.DefaultAccount != "me" {
+	// Seeded from the example: one account, in ~/.claude.
+	if len(c.Accounts) != 1 || c.DefaultAccount != "me" || c.Accounts["me"].Dir != "/h/.claude" {
 		t.Fatalf("accounts: %v, default %q", c.Accounts, c.DefaultAccount)
+	}
+}
+
+func TestLoadWithoutFile(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", "/h")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Accounts) != 1 || c.DefaultAccount != "me" || c.Accounts["me"].Dir != "/h/.claude" {
+		t.Errorf("accounts: %v, default %q", c.Accounts, c.DefaultAccount)
+	}
+	if len(c.Roots) != 1 || c.Roots[0] != "/h/projects" {
+		t.Errorf("roots: %v", c.Roots)
 	}
 }

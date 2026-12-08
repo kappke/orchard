@@ -1,9 +1,11 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,6 +80,17 @@ func run(args []string) error {
 	// Run detached by the Stop hook; needs no config.
 	if cmd == "routine" && len(args) == 4 && args[1] == "reap" {
 		return routine.Reap(args[2], args[3])
+	}
+
+	// First run: write the config with its defaults, so there is a file to
+	// edit.
+	if cmd == "" || cmd == "install" {
+		if _, err := os.Stat(config.Path()); errors.Is(err, fs.ErrNotExist) {
+			if err := config.EnsureFile(); err != nil {
+				return err
+			}
+			fmt.Println("orchard: wrote", config.Path())
+		}
 	}
 
 	cfg, err := config.Load()

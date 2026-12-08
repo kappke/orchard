@@ -4,7 +4,7 @@ orchard: a Go (bubbletea) terminal workspace on tmux: a session per repo/worktre
 
 ## Layout
 
-- `internal/config` — TOML config, defaults, account glob matching. Defaults must stay in sync with `internal/config/config.example.toml`, which is embedded (`Example`): `EnsureFile` seeds a missing config with it, `AppendRoutine` appends a `[[routines]]` block as text so comments survive.
+- `internal/config` — TOML config, defaults, account glob matching. Defaults must stay in sync with `internal/config/config.example.toml`, which is embedded (`Example`): `EnsureFile` seeds a missing config with it (on the first `orchard`/`orchard install`, and before "Edit config"), `AppendRoutine` appends a `[[routines]]` block as text so comments survive.
 - `internal/git` — repo discovery (`FindRepos`), `git worktree list --porcelain` parsing, worktree creation.
 - `internal/tmux` — `Server{Socket}` wrapper around `tmux -L`, session naming. Always strips `TMUX`/`TMUX_PANE` for inner-server calls.
 - `internal/status` — per-session JSON state files; `Hook` is the Claude Code hook entry point.
@@ -23,7 +23,7 @@ orchard: a Go (bubbletea) terminal workspace on tmux: a session per repo/worktre
 ## Decisions
 
 - Nested tmux: outer `-L orchard` (sidebar pane 0, inner client pane 1, rightbar pane 2), inner `-L <socket>` (default `work`), started through `Server.NewSession` with `-f` on a generated config: the embedded `internal/tmux/inner.tmux.conf` defaults, then `source-file -q` of the files tmux loads by itself, so the user's config wins (`~/.config/orchard/inner.tmux.conf` replaces it all). Outer panes carry `@orchard-role` (`sidebar`/`work`/`rightbar`); the UIs find the inner client by role (`tmux.WorkPanes`). The launcher recreates the layout when sidebar or work is missing and re-adds a missing rightbar on reattach.
-- Accounts: sessions get `CLAUDE_CONFIG_DIR` only for accounts outside `~/.claude` (`Account.IsDefaultDir`). Set to `~/.claude`, Claude reads `~/.claude/.claude.json` instead of `~/.claude.json`, losing user/local MCP servers added with `claude mcp add`. Inner-server calls also drop it from the environment, so a server started from inside a session doesn't pass that account to every session.
+- Accounts: the default is one account, `me` in `~/.claude`; extra ones (e.g. `work`) only come from the config. Sessions get `CLAUDE_CONFIG_DIR` only for accounts outside `~/.claude` (`Account.IsDefaultDir`). Set to `~/.claude`, Claude reads `~/.claude/.claude.json` instead of `~/.claude.json`, losing user/local MCP servers added with `claude mcp add`. Inner-server calls also drop it from the environment, so a server started from inside a session doesn't pass that account to every session.
 - Session names: `repo` for the main worktree, `repo/<worktree dir>` for linked ones. Uses the directory, not the branch, so names survive checkouts.
 - Status files are keyed `<socket>/<session>` so other tmux servers can't collide.
 - Repo discovery checks for `.git` before applying prune names, and never descends into a repo.

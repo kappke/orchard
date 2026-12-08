@@ -1,5 +1,6 @@
 # ~/.config/orchard/config.toml
-# Without this file, orchard uses exactly these values.
+# Written by `orchard` on its first run. Without it, orchard uses exactly
+# these values.
 
 root = "~/projects"          # scanned recursively for git repos; a list scans several:
                              # root = ["~/projects", "~/code"]
@@ -59,12 +60,15 @@ chat_dir = "~/chats"         # where Ctrl+P's "New chat" opens Claude (created w
 
 # Claude accounts. Each session gets CLAUDE_CONFIG_DIR from the first account
 # (alphabetical) whose `repos` glob matches the repo path; otherwise the
-# default. `*` stays inside one folder, `**` crosses folders.
+# default. `*` stays inside one folder, `**` crosses folders. Without any
+# account, there is one: me, in ~/.claude.
 default_account = "me"
 
 [accounts.me]
 dir = "~/.claude"
 
-[accounts.work]
-dir = "~/.claude-work"
-repos = ["~/projects/work/**"]
+# A second account for some repos (log in once with
+# `CLAUDE_CONFIG_DIR=~/.claude-work claude`):
+# [accounts.work]
+# dir = "~/.claude-work"
+# repos = ["~/projects/work/**"]
