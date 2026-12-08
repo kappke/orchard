@@ -54,6 +54,7 @@ type Palette struct {
 	// worktree); esc goes back to the commands.
 	sub      []paletteItem
 	subLabel string
+	subTyped func(query string) (paletteItem, bool) // extra row made from the query
 
 	// The chat being started: the message prompt for it is open, or the
 	// "Ask Claude" row is in the list. Tab cycles its account, which
@@ -205,7 +206,7 @@ func (p *Palette) key(k tea.KeyMsg) tea.Cmd {
 	// the palette.
 	case "esc":
 		if p.sub != nil {
-			p.sub, p.query, p.cursor = nil, ">", 0
+			p.sub, p.subTyped, p.query, p.cursor = nil, nil, ">", 0
 			return nil
 		}
 		return tea.Quit
@@ -295,6 +296,16 @@ func (p *Palette) items() []paletteItem {
 		}
 		return out[i].score > out[j].score
 	})
+	if p.sub != nil && p.subTyped != nil {
+		if it, ok := p.subTyped(query); ok {
+			act := it.act
+			it.act = func() tea.Cmd {
+				p.sub, p.subTyped = nil, nil
+				return act()
+			}
+			out = append([]paletteItem{it}, out...)
+		}
+	}
 	if p.onInput == nil {
 		p.chatDir = ""
 	}
@@ -431,15 +442,28 @@ func (p *Palette) commands() []paletteItem {
 		items = append(items, create("New chat here ("+tildePath(dir)+")", func() tea.Cmd { return chatIn(dir) }))
 	}
 	items = append(items,
-		create("New chat in folder…", func() tea.Cmd {
-			return p.askFor("folder", "~/", func(input string) tea.Cmd {
-				dir, err := existingDir(input)
-				if err != nil {
-					p.msg = "error: " + err.Error()
-					return nil
+		create("New chat in repo…", func() tea.Cmd {
+			var repos []paletteItem
+			for _, repo := range p.repos {
+				dir := repo.Main().Path
+				repos = append(repos, paletteItem{name: repo.Name, detail: tildePath(dir), glyph: dimStyle.Render("›"),
+					act: func() tea.Cmd { return chatIn(dir) }})
+			}
+			p.pick("repo or folder", repos)
+			p.subTyped = func(query string) (paletteItem, bool) {
+				if !looksLikePath(query) {
+					return paletteItem{}, false
 				}
-				return chatIn(dir)
-			})
+				return paletteItem{name: "Folder " + query, glyph: dimStyle.Render("›"), act: func() tea.Cmd {
+					dir, err := existingDir(query)
+					if err != nil {
+						p.msg = "error: " + err.Error()
+						return nil
+					}
+					return chatIn(dir)
+				}}, true
+			}
+			return nil
 		}),
 	)
 	newWorktree := func(repo git.Repo) tea.Cmd {
@@ -488,12 +512,17 @@ func (p *Palette) pick(label string, items []paletteItem) tea.Cmd {
 			continue
 		}
 		items[i].act = func() tea.Cmd {
-			p.sub = nil
+			p.sub, p.subTyped = nil, nil
 			return act()
 		}
 	}
-	p.sub, p.subLabel, p.query, p.cursor = items, label, "", 0
+	p.sub, p.subLabel, p.subTyped, p.query, p.cursor = items, label, nil, "", 0
 	return nil
+}
+
+// looksLikePath: the query is a folder typed out rather than a filter.
+func looksLikePath(query string) bool {
+	return strings.HasPrefix(query, "/") || strings.HasPrefix(query, "~") || strings.HasPrefix(query, ".")
 }
 
 // currentRepo is the repo whose worktree the current session shows.

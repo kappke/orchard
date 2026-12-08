@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"orchard/internal/config"
+	"orchard/internal/git"
 	"orchard/internal/routine"
 )
 
@@ -106,5 +107,41 @@ func TestPaletteRoutineRuns(t *testing.T) {
 	}
 	if got := len(p.executionItems("deps")); got != 3 {
 		t.Errorf("deps runs: %d", got)
+	}
+}
+
+func TestPaletteChatInRepo(t *testing.T) {
+	p := &Palette{
+		cfg:      &config.Config{},
+		sessions: map[string]bool{},
+		repos:    []git.Repo{{Name: "api", Path: "/src/api"}, {Name: "web", Path: "/src/web"}},
+	}
+	p.query = ">chat in repo"
+	items := p.items()
+	if len(items) == 0 || items[0].name != "New chat in repo…" {
+		t.Fatalf("items = %v", items)
+	}
+	items[0].act()
+	names := func() []string {
+		var out []string
+		for _, it := range p.items() {
+			out = append(out, it.name)
+		}
+		return out
+	}
+	if got := names(); !slices.Equal(got, []string{"api", "web"}) || p.query != "" {
+		t.Errorf("repos = %q, query %q", got, p.query)
+	}
+	p.query = "we"
+	if got := names(); !slices.Equal(got, []string{"web"}) {
+		t.Errorf("filtered = %q", got)
+	}
+	p.query = "/tmp"
+	if got := names(); len(got) == 0 || got[0] != "Folder /tmp" {
+		t.Fatalf("typed path = %q", got)
+	}
+	p.items()[0].act()
+	if p.sub != nil || p.ask != "message" || p.chatDir != "/tmp" {
+		t.Errorf("after folder: sub=%v ask=%q chatDir=%q", p.sub, p.ask, p.chatDir)
 	}
 }
