@@ -4,6 +4,7 @@
 package hooks
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -46,32 +47,47 @@ var events = []event{
 
 // Install rewrites the orchard entries in <dir>/settings.json, leaving every
 // other hook and setting untouched. With remove=true it only strips them.
-func Install(dir, exe string, remove bool) error {
+// It reports whether the file changed: when the entries are already right it
+// writes nothing (no backup either), so running it on every start is cheap.
+func Install(dir, exe string, remove bool) (bool, error) {
 	path := filepath.Join(dir, "settings.json")
 	settings := map[string]any{}
 	data, err := os.ReadFile(path)
+	exists := err == nil
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+		if remove {
+			return false, nil
+		}
 	case err != nil:
-		return err
+		return false, err
 	default:
 		if err := json.Unmarshal(data, &settings); err != nil {
-			return err
+			return false, err
 		}
-		if err := os.WriteFile(path+".orchard.bak", data, 0o600); err != nil {
-			return err
-		}
+	}
+	// Before Merge, which edits settings in place.
+	before, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return false, err
 	}
 
-	merged := Merge(settings, exe, remove)
-	out, err := json.MarshalIndent(merged, "", "  ")
+	out, err := json.MarshalIndent(Merge(settings, exe, remove), "", "  ")
 	if err != nil {
-		return err
+		return false, err
+	}
+	if exists && bytes.Equal(before, out) {
+		return false, nil
+	}
+	if exists {
+		if err := os.WriteFile(path+".orchard.bak", data, 0o600); err != nil {
+			return false, err
+		}
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+		return false, err
 	}
-	return os.WriteFile(path, append(out, '\n'), 0o644)
+	return true, os.WriteFile(path, append(out, '\n'), 0o644)
 }
 
 func Merge(settings map[string]any, exe string, remove bool) map[string]any {
@@ -186,14 +202,23 @@ func mergeAllow(settings map[string]any, remove bool) {
 	}
 }
 
-// InstallSkill writes (or with remove, deletes) <dir>/skills/orchard-delegate.
-func InstallSkill(dir string, remove bool) error {
+// InstallSkill writes (or with remove, deletes) <dir>/skills/orchard-delegate,
+// reporting whether anything changed.
+func InstallSkill(dir string, remove bool) (bool, error) {
 	skillDir := filepath.Join(dir, "skills", skillName)
+	path := filepath.Join(skillDir, "SKILL.md")
+	current, err := os.ReadFile(path)
 	if remove {
-		return os.RemoveAll(skillDir)
+		if _, statErr := os.Stat(skillDir); statErr != nil {
+			return false, nil
+		}
+		return true, os.RemoveAll(skillDir)
+	}
+	if err == nil && bytes.Equal(current, skillMD) {
+		return false, nil
 	}
 	if err := os.MkdirAll(skillDir, 0o755); err != nil {
-		return err
+		return false, err
 	}
-	return os.WriteFile(filepath.Join(skillDir, "SKILL.md"), skillMD, 0o644)
+	return true, os.WriteFile(path, skillMD, 0o644)
 }

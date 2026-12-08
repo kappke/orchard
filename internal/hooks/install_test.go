@@ -17,11 +17,19 @@ func TestInstallIsIdempotentAndKeepsOtherHooks(t *testing.T) {
 	}
 
 	// Install twice, the second time from a different binary path.
-	if err := Install(dir, "/old/bin/orchard", false); err != nil {
+	if _, err := Install(dir, "/old/bin/orchard", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := Install(dir, "/new/bin/orchard", false); err != nil {
-		t.Fatal(err)
+	if changed, err := Install(dir, "/new/bin/orchard", false); err != nil || !changed {
+		t.Fatalf("new binary: changed=%v err=%v", changed, err)
+	}
+	// Nothing to do: no write, and the backup keeps the previous version.
+	bak, _ := os.ReadFile(path + ".orchard.bak")
+	if changed, err := Install(dir, "/new/bin/orchard", false); err != nil || changed {
+		t.Fatalf("same binary: changed=%v err=%v", changed, err)
+	}
+	if again, _ := os.ReadFile(path + ".orchard.bak"); string(again) != string(bak) {
+		t.Error("backup rewritten without a change")
 	}
 
 	s := read(t, path)
@@ -41,7 +49,7 @@ func TestInstallIsIdempotentAndKeepsOtherHooks(t *testing.T) {
 		t.Errorf("Notification matcher = %v", notif["matcher"])
 	}
 
-	if err := Install(dir, "/new/bin/orchard", true); err != nil {
+	if _, err := Install(dir, "/new/bin/orchard", true); err != nil {
 		t.Fatal(err)
 	}
 	hooks = read(t, path)["hooks"].(map[string]any)
@@ -52,7 +60,7 @@ func TestInstallIsIdempotentAndKeepsOtherHooks(t *testing.T) {
 
 func TestInstallCreatesMissingFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "new-config")
-	if err := Install(dir, "/bin/orchard", false); err != nil {
+	if _, err := Install(dir, "/bin/orchard", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := read(t, filepath.Join(dir, "settings.json"))["hooks"]; !ok {
@@ -110,14 +118,17 @@ func TestAllowRulesMergeAndRemove(t *testing.T) {
 
 func TestInstallSkill(t *testing.T) {
 	dir := t.TempDir()
-	if err := InstallSkill(dir, false); err != nil {
-		t.Fatal(err)
+	if changed, err := InstallSkill(dir, false); err != nil || !changed {
+		t.Fatalf("first install: changed=%v err=%v", changed, err)
+	}
+	if changed, err := InstallSkill(dir, false); err != nil || changed {
+		t.Fatalf("second install: changed=%v err=%v", changed, err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "skills", "orchard-delegate", "SKILL.md"))
 	if err != nil || !strings.Contains(string(data), "name: orchard-delegate") {
 		t.Fatalf("skill not written: %v", err)
 	}
-	if err := InstallSkill(dir, true); err != nil {
+	if _, err := InstallSkill(dir, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "skills", "orchard-delegate")); !os.IsNotExist(err) {

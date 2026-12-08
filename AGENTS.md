@@ -8,7 +8,7 @@ orchard: a Go (bubbletea) terminal workspace on tmux: a session per repo/worktre
 - `internal/git` — repo discovery (`FindRepos`), `git worktree list --porcelain` parsing, worktree creation.
 - `internal/tmux` — `Server{Socket}` wrapper around `tmux -L`, session naming. Always strips `TMUX`/`TMUX_PANE` for inner-server calls.
 - `internal/status` — per-session JSON state files; `Hook` is the Claude Code hook entry point.
-- `internal/hooks` — `orchard install`: hooks and allow rules in each `CLAUDE_CONFIG_DIR/settings.json` (recognizes its own hooks by `orchard hook <event>`), plus the embedded `skill/SKILL.md` (orchard-delegate). Edit the skill there and re-run `orchard install`.
+- `internal/hooks` — run by `orchard` on every start (and `orchard install` by hand; skipped for `go run` builds): hooks and allow rules in each `CLAUDE_CONFIG_DIR/settings.json` (recognizes its own hooks by `orchard hook <event>`), plus the embedded `skill/SKILL.md` (orchard-delegate). `Install`/`InstallSkill` report whether they changed anything and write nothing (no backup) otherwise. Edit the skill there; the next start installs it.
 - `internal/launch` — creates the outer `-L orchard` session; `outer.tmux.conf` is embedded.
 - `internal/ui` — the sidebar model.
 - `internal/workspace` — repo lookup, `Ensure` (create the session for a worktree) and `AddWorktree` (git worktree + `[[setup]]` copy/link/run from the main checkout); shared by the UI and the CLI. Always create worktrees through `workspace.AddWorktree`, not `git.AddWorktree`, so setup applies. `chat.go`: chat naming (`ChatName`, `NameChat` via Haiku, `RenameChat`), `RenameSession` (tmux + status + inbox) and `Detach` (run `orchard <args>` in its own session).

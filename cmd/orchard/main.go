@@ -30,6 +30,7 @@ const usage = `orchard — tmux project/worktree sidebar
                            chat, or run a command (">")
   orchard install          set up every configured CLAUDE_CONFIG_DIR: status hooks,
                            allow rules for the agent commands, orchard-delegate skill
+                           (orchard does this by itself on every start)
   orchard uninstall        remove all of that again
   orchard restore          recreate the saved sessions missing from the work server,
                            resuming their Claude conversations (automatic when
@@ -147,6 +148,11 @@ func run(args []string) error {
 	case "routine", "routines":
 		return routineCmd(cfg, args[1:])
 	case "":
+		// Keeps hooks, allow rules and the skill in place and pointing at this
+		// binary; a failure here must not keep orchard from starting.
+		if err := install(cfg, false, true); err != nil {
+			fmt.Fprintln(os.Stderr, "orchard: install:", err)
+		}
 		return launch.Run(cfg)
 	case "ui":
 		return ui.Run(cfg)
@@ -175,7 +181,7 @@ func run(args []string) error {
 		}
 		return launch.RestoreWidth(cfg)
 	case "install", "install-hooks", "uninstall", "remove-hooks":
-		return install(cfg, cmd == "uninstall" || cmd == "remove-hooks")
+		return install(cfg, cmd == "uninstall" || cmd == "remove-hooks", false)
 	case "-h", "--help", "help":
 		fmt.Print(usage)
 		return nil
@@ -207,13 +213,9 @@ func routineCmd(cfg *config.Config, args []string) error {
 	return fmt.Errorf("usage: orchard routine [list | run <name> | daemon]")
 }
 
-func install(cfg *config.Config, remove bool) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	exe, _ = filepath.EvalSymlinks(exe)
-
+// accountDirs are the Claude config dirs install sets up: every account's,
+// plus $CLAUDE_CONFIG_DIR.
+func accountDirs(cfg *config.Config) map[string]bool {
 	dirs := map[string]bool{}
 	for _, a := range cfg.Accounts {
 		dirs[a.Dir] = true
@@ -221,20 +223,47 @@ func install(cfg *config.Config, remove bool) error {
 	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
 		dirs[config.Expand(d)] = true
 	}
+	return dirs
+}
+
+// install puts (or with remove, takes out) the hooks, allow rules and
+// orchard-delegate skill in every account dir. auto is the run on each
+// start: it only reports changes, and skips `go run` builds, whose binary
+// is deleted on exit and would leave hooks pointing nowhere.
+func install(cfg *config.Config, remove, auto bool) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	exe, _ = filepath.EvalSymlinks(exe)
+	if auto && strings.Contains(exe, string(filepath.Separator)+"go-build") {
+		return nil
+	}
+
 	verb := "installed"
 	if remove {
 		verb = "removed"
 	}
-	for dir := range dirs {
-		if err := hooks.Install(dir, exe, remove); err != nil {
-			return fmt.Errorf("%s: %w", dir, err)
+	var errs []error
+	for dir := range accountDirs(cfg) {
+		hooksChanged, err := hooks.Install(dir, exe, remove)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", dir, err))
+			continue
 		}
-		if err := hooks.InstallSkill(dir, remove); err != nil {
-			return fmt.Errorf("%s: %w", dir, err)
+		skillChanged, err := hooks.InstallSkill(dir, remove)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", dir, err))
+			continue
 		}
-		fmt.Printf("%s hooks, allow rules and orchard-delegate skill in %s\n", verb, dir)
+		switch {
+		case hooksChanged || skillChanged:
+			fmt.Printf("orchard: %s hooks, allow rules and orchard-delegate skill in %s\n", verb, dir)
+		case !auto:
+			fmt.Printf("orchard: hooks, allow rules and orchard-delegate skill already up to date in %s\n", dir)
+		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // parse accepts flags before and after positional arguments

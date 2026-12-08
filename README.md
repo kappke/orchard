@@ -18,12 +18,11 @@ orchard turns one terminal into a workspace for everything under `~/projects`. E
 
 ```sh
 go build -o ~/.local/bin/orchard ./cmd/orchard
-orchard install              # once per binary location; re-run after moving it or updating
 orchard                      # from a plain terminal (not inside tmux)
 ```
 
-`install` sets up every account dir from the config, plus `$CLAUDE_CONFIG_DIR` when it's set:
-- status hooks in `settings.json` (backed up to `settings.json.orchard.bak` first)
+On every start, `orchard` sets up every account dir from the config, plus `$CLAUDE_CONFIG_DIR` when it's set (writing only what is missing or points at another binary; `orchard install` does the same by hand):
+- status hooks in `settings.json` (backed up to `settings.json.orchard.bak` before each change)
 - allow rules for `orchard list`, `spawn`, `send` and `report`, so agents can delegate without a permission prompt
 - the `orchard-delegate` skill (`skills/orchard-delegate/SKILL.md`), which teaches agents to delegate work in other repos instead of editing them
 
