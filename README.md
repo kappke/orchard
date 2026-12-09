@@ -8,7 +8,7 @@ orchard turns one terminal into a workspace for everything under `~/projects`. E
 - **Pull requests and listening ports** in the sidebar, for the session you're in and every session it spawned
 - **Agents that delegate:** Claude can split a task into new worktrees, message them, and get reports back, all nested under the session that started it
 
-![orchard: sessions and repos on the left, Claude in the middle, PRs and ports on the right](docs/demo.gif)
+![orchard: sessions, repos, PRs and ports in the sidebar, Claude on the right](docs/demo.gif)
 
 `●` Claude working · `!` Claude waiting for you · `○` session open, idle · blank = no session
 
