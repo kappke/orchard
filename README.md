@@ -25,7 +25,7 @@ orchard turns one terminal into a workspace for everything under `~/projects`. E
 | [gh](https://cli.github.com), logged in | 2.0+ | `[3] Pull requests` (optional) |
 | `notify-send` or `busctl` | any | desktop notifications (optional, Linux) |
 
-`orchard` checks tmux and git on start and refuses to run with a missing or older one. `[4] Ports` reads `/proc`, so it is empty on macOS.
+`orchard` checks tmux and git on start and refuses to run with a missing or older one. `[4] Ports` reads `/proc` on Linux and runs `lsof` and `ps` on macOS.
 
 ## Install
 

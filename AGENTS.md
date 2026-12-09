@@ -18,7 +18,7 @@ orchard: a Go (bubbletea) terminal workspace on tmux: a session per repo/worktre
 - `internal/selfupdate` — `orchard update`: `git pull --ff-only` in the clone the binary was built from (found via `runtime.Caller`; `orchard update <dir>` otherwise) and `go build` over the running binary (`~/.local/bin/orchard` from `go run`). Progress in `$XDG_STATE_HOME/orchard/update.json`; `Start` runs it detached; a success restarts the sidebar (`launch.Reload`).
 - `internal/notify` — desktop notifications (notify-send, else busctl).
 - `internal/github` — open PRs via the `gh` CLI, check rollup summary.
-- `internal/ports` — listening TCP ports with owning process, from `/proc` (Linux only).
+- `internal/ports` — listening TCP ports with owning process and cwd: `/proc` on Linux (`ports_linux.go`), `lsof` + `ps` on macOS (`ports_darwin.go`); the parsers live in `ports.go` so tests run on both.
 - `internal/testenv` — test-only: isolates tests that run real tmux (sockets, state, config and HOME in a temp dir; `claude`, `notify-send` and `gh` stubbed on PATH).
 
 ## Decisions

@@ -1,9 +1,8 @@
-// Package ports lists listening TCP ports with the process that owns each,
-// read from /proc (Linux only; elsewhere it returns nothing).
+// Package ports lists listening TCP ports with the process that owns each:
+// from /proc on Linux, from lsof on macOS; elsewhere it returns nothing.
 package ports
 
 import (
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -17,52 +16,11 @@ type Listener struct {
 	Cwd  string
 }
 
-// Listening returns one listener per port, owned by the lowest pid that
-// holds the socket (forked workers share their parent's socket). Only
-// processes whose fds we can read (our own) are found.
-func Listening() []Listener {
-	inodes := map[uint64]int{}
-	for _, f := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
-		if data, err := os.ReadFile(f); err == nil {
-			for inode, port := range ParseTCP(string(data)) {
-				inodes[inode] = port
-			}
-		}
-	}
-	if len(inodes) == 0 {
-		return nil
-	}
-	byPort := map[int]Listener{}
-	pids, _ := filepath.Glob("/proc/[0-9]*")
-	for _, dir := range pids {
-		pid, err := strconv.Atoi(filepath.Base(dir))
-		if err != nil {
-			continue
-		}
-		fds, err := os.ReadDir(dir + "/fd")
-		if err != nil {
-			continue
-		}
-		for _, fd := range fds {
-			link, err := os.Readlink(dir + "/fd/" + fd.Name())
-			if err != nil || !strings.HasPrefix(link, "socket:[") {
-				continue
-			}
-			inode, err := strconv.ParseUint(strings.TrimSuffix(link[len("socket:["):], "]"), 10, 64)
-			port, ok := inodes[inode]
-			if err != nil || !ok {
-				continue
-			}
-			if l, seen := byPort[port]; seen && l.PID < pid {
-				continue
-			}
-			cwd, _ := os.Readlink(dir + "/cwd")
-			byPort[port] = Listener{Port: port, PID: pid, Cmd: command(dir), Cwd: cwd}
-		}
-	}
+// collect drops Claude Code's own IDE/MCP listeners, which would show in
+// every session, and sorts the rest by port.
+func collect(byPort map[int]Listener) []Listener {
 	out := make([]Listener, 0, len(byPort))
 	for _, l := range byPort {
-		// Claude Code's own IDE/MCP listeners would show in every session.
 		if !strings.Contains(l.Cmd, "claude") {
 			out = append(out, l)
 		}
@@ -71,17 +29,73 @@ func Listening() []Listener {
 	return out
 }
 
-// command is the program name from argv[0]; comm can be a renamed thread
-// (node reports "MainThread").
-func command(procDir string) string {
-	if cmdline, err := os.ReadFile(procDir + "/cmdline"); err == nil {
-		arg0, _, _ := strings.Cut(string(cmdline), "\x00")
-		if arg0 = filepath.Base(strings.TrimSpace(arg0)); arg0 != "." && arg0 != "" {
-			return strings.TrimPrefix(strings.TrimSuffix(arg0, "-wrapped"), ".")
+// ParseLsof reads `lsof -F pcn` output for listening TCP sockets and returns
+// one listener per port, owned by the lowest pid (forked workers share their
+// parent's socket). Cwd is left empty. Addresses look like *:8080,
+// 127.0.0.1:8080 or [::1]:8080.
+func ParseLsof(out string) map[int]Listener {
+	byPort := map[int]Listener{}
+	var pid int
+	var cmd string
+	for _, line := range strings.Split(out, "\n") {
+		if line == "" {
+			continue
+		}
+		val := line[1:]
+		switch line[0] {
+		case 'p':
+			pid, _ = strconv.Atoi(val)
+			cmd = ""
+		case 'c':
+			cmd = val
+		case 'n':
+			i := strings.LastIndex(val, ":")
+			port, err := strconv.Atoi(val[i+1:])
+			if i < 0 || err != nil || pid == 0 {
+				continue
+			}
+			if l, seen := byPort[port]; seen && l.PID < pid {
+				continue
+			}
+			byPort[port] = Listener{Port: port, PID: pid, Cmd: cmd}
 		}
 	}
-	comm, _ := os.ReadFile(procDir + "/comm")
-	return strings.TrimSpace(string(comm))
+	return byPort
+}
+
+// ParseLsofCwd reads `lsof -d cwd -F pn` output and returns pid → cwd.
+func ParseLsofCwd(out string) map[int]string {
+	cwds := map[int]string{}
+	var pid int
+	for _, line := range strings.Split(out, "\n") {
+		if line == "" {
+			continue
+		}
+		switch line[0] {
+		case 'p':
+			pid, _ = strconv.Atoi(line[1:])
+		case 'n':
+			if pid != 0 {
+				cwds[pid] = line[1:]
+			}
+		}
+	}
+	return cwds
+}
+
+// ParsePsComm reads `ps -o pid=,comm=` output and returns pid → program
+// name (the basename: comm is argv[0] or the executable's full path, which
+// may hold spaces).
+func ParsePsComm(out string) map[int]string {
+	names := map[int]string{}
+	for _, line := range strings.Split(out, "\n") {
+		pidStr, comm, ok := strings.Cut(strings.TrimSpace(line), " ")
+		pid, err := strconv.Atoi(pidStr)
+		if comm = strings.TrimSpace(comm); ok && err == nil && comm != "" {
+			names[pid] = filepath.Base(comm)
+		}
+	}
+	return names
 }
 
 // ParseTCP reads /proc/net/tcp{,6} and returns socket inode → port for
