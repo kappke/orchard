@@ -3,6 +3,9 @@ package ui
 import (
 	"strings"
 	"testing"
+
+	"orchard/internal/config"
+	"orchard/internal/git"
 )
 
 func TestNestSessions(t *testing.T) {
@@ -53,5 +56,42 @@ func TestContinuation(t *testing.T) {
 		if got := continuation(guide); got != want {
 			t.Errorf("continuation(%q) = %q, want %q", guide, got, want)
 		}
+	}
+}
+
+func TestFollowCurrent(t *testing.T) {
+	m := &Model{
+		cfg: &config.Config{Roots: []string{"/r"}},
+		repos: []git.Repo{{Name: "app", Path: "/r/app", Worktrees: []git.Worktree{
+			{Path: "/r/app", Main: true},
+			{Path: "/r/app-feat"},
+		}}},
+		expanded: map[string]bool{"/r/app": true},
+		sessions: map[string]bool{"app": true, "app/app-feat": true, "chat": true},
+		current:  "chat",
+		scanned:  true,
+		follow:   true,
+	}
+	m.followCurrent()
+	if r, _ := m.selectedSession(m.sessionOrder()); m.sessionNameOf(r) != "chat" {
+		t.Fatalf("sessions cursor on %q, want chat", m.sessionNameOf(r))
+	}
+	if m.follow {
+		t.Fatal("still following after the session was found")
+	}
+
+	m.current, m.follow = "app/app-feat", true
+	m.followCurrent()
+	if r, _ := m.selectedSession(m.sessionOrder()); m.sessionNameOf(r) != "app/app-feat" {
+		t.Fatalf("sessions cursor on %q, want app/app-feat", m.sessionNameOf(r))
+	}
+	if r, _ := m.selected(); m.sessionNameOf(r) != "app/app-feat" {
+		t.Fatalf("repos cursor on row %+v, want the app-feat worktree", r)
+	}
+
+	m.current, m.follow = "not-listed-yet", true
+	m.followCurrent()
+	if !m.follow {
+		t.Fatal("stopped following a session that isn't listed yet")
 	}
 }

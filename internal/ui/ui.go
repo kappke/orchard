@@ -86,6 +86,7 @@ type Model struct {
 	sessions map[string]bool
 	states   map[string]status.State
 	current  string
+	follow   bool // current changed: move the cursors to it once it is listed
 	parents  map[string]string
 	unread   map[string]int
 	scanned  bool
@@ -257,14 +258,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.unknown = m.unknownSessions(m.sessions)
 		m.restore(key)
+		m.followCurrent()
 	case snapshotMsg:
 		spin := m.update.check(&m.msg)
 		// A session for a worktree we don't know yet (e.g. just spawned):
 		// re-list every repo's worktrees so it can be placed.
 		refresh := m.scanned && m.hasNewUnknown(msg.sessions)
 		m.expandNewSessions(msg.sessions)
+		if msg.current != m.current {
+			m.follow = true
+		}
 		m.sessions, m.states, m.current = msg.sessions, msg.states, msg.current
 		m.parents, m.unread = msg.parents, msg.unread
+		m.followCurrent()
 		if refresh {
 			m.unknown = m.unknownSessions(m.sessions)
 			return m, tea.Batch(m.refreshWorktrees(true), spin)
@@ -1180,6 +1186,28 @@ func (m *Model) selectedKey() string {
 		return m.rowKey(r)
 	}
 	return ""
+}
+
+// followCurrent puts both cursors on the current session after it changed
+// (switched from the palette or a new chat), so the highlighted row and the
+// current one agree. A session not listed yet (worktree still unknown) is
+// retried on the next snapshot or worktree refresh.
+func (m *Model) followCurrent() {
+	if !m.follow || m.current == "" {
+		return
+	}
+	found := false
+	for i, r := range m.sessionOrder() {
+		if m.sessionNameOf(r) == m.current {
+			m.sessCursor, found = i, true
+		}
+	}
+	for i, r := range m.rows() {
+		if r.repo >= 0 && r.wt >= 0 && m.sessionNameOf(r) == m.current {
+			m.cursor = i
+		}
+	}
+	m.follow = !found
 }
 
 func (m *Model) restore(key string) {
