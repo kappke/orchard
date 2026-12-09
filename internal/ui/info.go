@@ -29,7 +29,7 @@ import (
 // worktree path.
 const (
 	currentEvery = 300 * time.Millisecond // two local tmux calls
-	portsEvery   = 3 * time.Second        // walks /proc
+	portsEvery   = 3 * time.Second        // walks /proc, or runs lsof
 	prEvery      = 60 * time.Second       // gh calls hit the network
 )
 

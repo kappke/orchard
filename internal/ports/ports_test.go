@@ -28,3 +28,44 @@ func TestOwner(t *testing.T) {
 		}
 	}
 }
+
+func TestParseLsof(t *testing.T) {
+	out := "p613\ncControlCenter\nf8\nn*:7000\nf9\nn[::]:7000\n" +
+		"p900\ncnode\nf20\nn127.0.0.1:5173\nf21\nn[::1]:5173\n" +
+		"p800\ncnode\nf3\nn*:5173\n" +
+		"p0\ncbogus\nn*:1\n"
+	got := ParseLsof(out)
+	want := map[int]Listener{
+		7000: {Port: 7000, PID: 613, Cmd: "ControlCenter"},
+		5173: {Port: 5173, PID: 800, Cmd: "node"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for port, l := range want {
+		if got[port] != l {
+			t.Errorf("port %d: got %+v, want %+v", port, got[port], l)
+		}
+	}
+}
+
+func TestParseLsofCwd(t *testing.T) {
+	got := ParseLsofCwd("p613\nfcwd\nn/\np900\nfcwd\nn/Users/me/app web\n")
+	if len(got) != 2 || got[613] != "/" || got[900] != "/Users/me/app web" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestParsePsComm(t *testing.T) {
+	got := ParsePsComm("  613 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter\n" +
+		"16341 claude\n  700 /Applications/Visual Studio Code.app/Contents/MacOS/Electron\n\n")
+	want := map[int]string{613: "ControlCenter", 16341: "claude", 700: "Electron"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for pid, name := range want {
+		if got[pid] != name {
+			t.Errorf("pid %d: got %q, want %q", pid, got[pid], name)
+		}
+	}
+}
