@@ -43,6 +43,8 @@ const (
 const (
 	sessionsPanel = iota
 	reposPanel
+	prPanel
+	portsPanel
 )
 
 type row struct {
@@ -63,7 +65,7 @@ type (
 	snapshotMsg  struct {
 		sessions map[string]bool
 		states   map[string]status.State
-		current  string
+		paths    map[string]string // session → its folder
 		parents  map[string]string // spawned session → session that spawned it
 		unread   map[string]int    // session → queued messages
 	}
@@ -102,6 +104,7 @@ type Model struct {
 	width, height          int
 	regions                []region // panel boxes as last drawn, for clicks
 	hover                  pointer  // row under the mouse
+	info                   info     // [3] and [4]
 
 	mode   mode
 	input  string
@@ -131,13 +134,14 @@ func Run(cfg *config.Config) error {
 		panel:    reposPanel,
 		hover:    noPointer,
 		update:   newUpdateWatch(),
+		info:     info{prs: loadPRCache()},
 	}
 	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithReportFocus(), tea.WithMouseAllMotion()).Run()
 	return err
 }
 
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(m.scan(), m.snapshot(), tick(), worktreeTimer())
+	return tea.Batch(m.scan(), m.snapshot(), tick(), worktreeTimer(), m.loadCurrent, m.loadPorts)
 }
 
 func worktreeTimer() tea.Cmd {
@@ -186,11 +190,8 @@ func (m *Model) snapshot() tea.Cmd {
 	srv := m.srv
 	return func() tea.Msg {
 		_ = workspace.SaveSnapshot(srv)
-		snap := snapshotMsg{sessions: srv.Sessions(), states: status.ReadAll()}
+		snap := snapshotMsg{sessions: srv.Sessions(), states: status.ReadAll(), paths: srv.SessionPaths()}
 		snap.parents, snap.unread = loadInbox(srv, snap.sessions)
-		if tty := innerClient(); tty != "" {
-			snap.current = srv.ClientSession(tty)
-		}
 		return snap
 	}
 }
@@ -265,17 +266,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// re-list every repo's worktrees so it can be placed.
 		refresh := m.scanned && m.hasNewUnknown(msg.sessions)
 		m.expandNewSessions(msg.sessions)
-		if msg.current != m.current {
-			m.follow = true
-		}
-		m.sessions, m.states, m.current = msg.sessions, msg.states, msg.current
+		m.sessions, m.states, m.info.paths = msg.sessions, msg.states, msg.paths
 		m.parents, m.unread = msg.parents, msg.unread
 		m.followCurrent()
+		cmds := []tea.Cmd{spin, m.retree()}
 		if refresh {
 			m.unknown = m.unknownSessions(m.sessions)
-			return m, tea.Batch(m.refreshWorktrees(true), spin)
+			cmds = append(cmds, m.refreshWorktrees(true))
 		}
-		return m, spin
+		return m, tea.Batch(cmds...)
 	case reposMsg:
 		m.setRepos(msg)
 	case doneMsg:
@@ -294,23 +293,22 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.key(msg)
 	case tea.MouseMsg:
 		return m, m.mouse(msg)
+	case currentMsg, portsMsg, prsMsg, openedMsg:
+		return m, m.infoUpdate(msg)
 	}
 	return m, nil
 }
 
 // mouse: the wheel moves the cursor of the panel under the pointer; a click
 // focuses that panel and opens the session or worktree under it (creating
-// the session when needed), or opens / closes a repo or folder.
+// the session when needed), or opens / closes a repo or folder. In the PR
+// and ports panels a click selects, and a click on the selected row opens it.
 func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 	panel, row, ok := hit(m.regions, msg.Y)
 	if msg.Action == tea.MouseActionMotion {
 		m.hover = noPointer
 		if ok && row >= 0 {
-			offset := m.offset
-			if panel == sessionsPanel {
-				offset = m.sessOffset
-			}
-			m.hover = pointer{panel, offset + row}
+			m.hover = pointer{panel, m.panelOffset(panel) + row}
 		}
 		return nil
 	}
@@ -330,6 +328,9 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 	if row < 0 {
 		return nil
 	}
+	if panel >= prPanel {
+		return m.infoClick(panel, m.panelOffset(panel)+row)
+	}
 	if panel == sessionsPanel {
 		i := m.sessOffset + row
 		if i >= len(m.sessionOrder()) {
@@ -348,6 +349,16 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 		return m.key(tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}})
 	}
 	return m.key(tea.KeyMsg{Type: tea.KeyEnter})
+}
+
+func (m *Model) panelOffset(panel int) int {
+	switch panel {
+	case sessionsPanel:
+		return m.sessOffset
+	case reposPanel:
+		return m.offset
+	}
+	return m.info.offset[panel-prPanel]
 }
 
 func (m *Model) setRepos(repos []git.Repo) {
@@ -461,8 +472,13 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 		return tea.Batch(cmds...)
 	}
 
-	if m.panel == sessionsPanel {
+	switch m.panel {
+	case sessionsPanel:
 		if cmd, handled := m.sessionKey(k); handled {
+			return cmd
+		}
+	case prPanel, portsPanel:
+		if cmd, handled := m.infoKey(k); handled {
 			return cmd
 		}
 	}
@@ -473,8 +489,10 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 		m.panel = sessionsPanel
 	case "2":
 		m.panel = reposPanel
-	case "3", "4":
-		return focusPane("rightbar", k.String())
+	case "3":
+		m.panel = prPanel
+	case "4":
+		m.panel = portsPanel
 	case "q", "Q", "ctrl+c":
 		return quit()
 	case "?":
@@ -982,15 +1000,6 @@ func (m *Model) visible(r git.Repo) bool {
 	return m.showAll || len(m.picked) == 0 || m.picked[r.Path] || m.repoHasSession(r)
 }
 
-// focusPane moves tmux focus to the outer pane with role, passing key on so
-// it focuses the matching panel there.
-func focusPane(role string, keys ...string) tea.Cmd {
-	return func() tea.Msg {
-		tmux.FocusRole(role, keys...)
-		return nil
-	}
-}
-
 // quit shuts the outer orchard tmux down; sessions on the inner server keep
 // running and `orchard` rebuilds the layout. Outside orchard's layout it just
 // exits.
@@ -1303,9 +1312,10 @@ const (
 	folderOpen   = "\uf07c"
 )
 
-const helpText = `1 / 2  sessions / repos panel
-3 / 4  PRs / ports (right pane)
-enter  open session
+const helpText = `1 - 4  sessions / repos /
+       PRs / ports panel
+enter  open session, PR or port
+       (r in PRs: refresh)
 j / k  move
 h / l  collapse / expand
 w      new worktree
@@ -1359,29 +1369,43 @@ func (m *Model) View() string {
 
 	order := m.sessionOrder()
 	m.sessCursor = min(max(m.sessCursor, 0), max(len(order)-1, 0))
-	sessRows := min(max(len(order), 1), max((avail-2)/3, 1))
-	sessHeight, reposHeight := sessRows+2, avail-sessRows-2
-	if reposHeight < 3 {
-		// Too short for both: show only the focused panel.
-		sessHeight, reposHeight = avail, avail
+	prs, portList := m.prItems(), m.portItems()
+
+	// PRs and ports take what they list, up to a quarter each; sessions up
+	// to a third of the rest; repos fill what is left.
+	var heights [4]int
+	most := max(avail/4, 3)
+	heights[prPanel] = min(len(prs)+2, most)
+	heights[portsPanel] = min(len(portList)+2, most)
+	rest := avail - heights[prPanel] - heights[portsPanel]
+	sessRows := min(max(len(order), 1), max((rest-2)/3, 1))
+	heights[sessionsPanel] = sessRows + 2
+	heights[reposPanel] = rest - sessRows - 2
+	if heights[reposPanel] < 3 {
+		// Too short for all: show only the focused panel.
+		heights = [4]int{}
+		heights[m.panel] = avail
 	}
 
+	var boxes []region
+	for p, h := range heights {
+		boxes = append(boxes, region{p, 0, h})
+	}
+	m.regions = layout(boxes...)
 	var panels []string
-	if reposHeight == avail && m.panel == reposPanel {
-		sessHeight = 0
+	for _, r := range m.regions {
+		switch r.panel {
+		case sessionsPanel:
+			panels = append(panels, m.sessionsBox(order, r.height))
+		case reposPanel:
+			panels = append(panels, m.reposBox(r.height))
+		case prPanel:
+			panels = append(panels, m.infoBox(prPanel, "[3]─Pull requests", prs, r.height))
+		case portsPanel:
+			panels = append(panels, m.infoBox(portsPanel, "[4]─Ports", portList, r.height))
+		}
 	}
-	if reposHeight == avail && m.panel == sessionsPanel {
-		reposHeight = 0
-	}
-	m.regions = layout(region{sessionsPanel, 0, sessHeight}, region{reposPanel, 0, reposHeight})
-	if sessHeight > 0 {
-		panels = append(panels, m.sessionsBox(order, sessHeight))
-	}
-	last := sessionsPanel
-	if reposHeight > 0 {
-		panels = append(panels, m.reposBox(reposHeight))
-		last = reposPanel
-	}
+	last := m.regions[len(m.regions)-1].panel
 	panels[len(panels)-1] = m.update.inBorder(panels[len(panels)-1], m.width, m.panel == last && !m.blurred)
 	return strings.Join(panels, "\n") + "\n" + m.footer()
 }

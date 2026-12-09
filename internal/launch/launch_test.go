@@ -48,22 +48,18 @@ func TestSetHooks(t *testing.T) {
 	}
 }
 
-// outerLayout builds the outer session's three panes on an isolated server
+// outerLayout builds the outer session's two panes on an isolated server
 // and makes this process look like it runs in the sidebar.
 func outerLayout(t *testing.T) (tmux.Server, map[string]string) {
 	e := testenv.New(t)
 	outer := tmux.Server{Socket: OuterSocket}
 	sidebar := e.Session(OuterSocket, OuterSession, "cat")
 	panes := map[string]string{"sidebar": sidebar}
-	left := sidebar
-	for _, role := range []string{"work", "rightbar"} {
-		id, err := outer.Output("split-window", "-h", "-d", "-P", "-F", "#{pane_id}", "-t", left, "cat")
-		if err != nil {
-			t.Fatal(err)
-		}
-		panes[role] = strings.TrimSpace(id)
-		left = panes[role]
+	id, err := outer.Output("split-window", "-h", "-d", "-P", "-F", "#{pane_id}", "-t", sidebar, "cat")
+	if err != nil {
+		t.Fatal(err)
 	}
+	panes["work"] = strings.TrimSpace(id)
 	for role, id := range panes {
 		if err := outer.Run("set-option", "-p", "-t", id, tmux.RoleOption, role); err != nil {
 			t.Fatal(err)
@@ -95,16 +91,13 @@ func TestPaneRoles(t *testing.T) {
 
 func TestRestoreAndSaveWidth(t *testing.T) {
 	outer, panes := outerLayout(t)
-	cfg := &config.Config{SidebarWidth: 28, RightbarWidth: 35}
+	cfg := &config.Config{SidebarWidth: 28}
 
 	if err := RestoreWidth(cfg); err != nil {
 		t.Fatal(err)
 	}
 	if w := paneWidth(t, outer, panes["sidebar"]); w != 28 {
 		t.Errorf("sidebar = %d, want 28", w)
-	}
-	if w := paneWidth(t, outer, panes["rightbar"]); w != 35 {
-		t.Errorf("rightbar = %d, want 35", w)
 	}
 
 	_ = outer.Run("resize-pane", "-t", panes["sidebar"], "-x", "50")

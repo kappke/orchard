@@ -66,10 +66,8 @@ func Run(cfg *config.Config) error {
 		_ = outer.Run("source-file", conf)
 		if exe, err := os.Executable(); err == nil {
 			_ = setHooks(outer.Run, exe)
-			if roles["rightbar"] == "" {
-				_ = addRightbar(cfg, outer, exe, roles["work"])
-			}
 		}
+		dropRightbar(outer, roles)
 	}
 	bin, err := exec.LookPath("tmux")
 	if err != nil {
@@ -92,8 +90,8 @@ func paneRoles(outer tmux.Server) map[string]string {
 }
 
 // Reload moves a running layout to the binary at exe (just rebuilt): the
-// sidebar and rightbar restart in place, the outer config and hooks are
-// re-applied. The work pane, and so every session, is left alone.
+// sidebar restarts in place, the outer config and hooks are re-applied. The
+// work pane, and so every session, is left alone.
 func Reload(exe string) error {
 	outer := tmux.Server{Socket: OuterSocket}
 	if !outer.Sessions()[OuterSession] {
@@ -106,24 +104,19 @@ func Reload(exe string) error {
 		return err
 	}
 	roles := paneRoles(outer)
-	for _, role := range []string{"sidebar", "rightbar"} {
-		if id := roles[role]; id != "" {
-			cmd := map[string]string{"sidebar": "ui", "rightbar": "rightbar"}[role]
-			if err := outer.Run("respawn-pane", "-k", "-t", id, "'"+exe+"' "+cmd); err != nil {
-				return err
-			}
-		}
+	dropRightbar(outer, roles)
+	if id := roles["sidebar"]; id != "" {
+		return outer.Run("respawn-pane", "-k", "-t", id, "'"+exe+"' ui")
 	}
 	return nil
 }
 
-func addRightbar(cfg *config.Config, outer tmux.Server, exe, workPane string) error {
-	id, err := outer.Output("split-window", "-h", "-d", "-P", "-F", "#{pane_id}", "-t", workPane,
-		"-l", strconv.Itoa(cfg.RightbarWidth), "'"+exe+"' rightbar")
-	if err != nil {
-		return err
+// dropRightbar kills the right pane of layouts from older builds, which had
+// the PR and ports panels there instead of in the sidebar.
+func dropRightbar(outer tmux.Server, roles map[string]string) {
+	if id := roles["rightbar"]; id != "" {
+		_ = outer.Run("kill-pane", "-t", id)
 	}
-	return outer.Run("set-option", "-p", "-t", strings.TrimSpace(id), tmux.RoleOption, "rightbar")
 }
 
 func create(cfg *config.Config, outer tmux.Server) error {
@@ -168,9 +161,6 @@ func create(cfg *config.Config, outer tmux.Server) error {
 		if err := outer.Run(args...); err != nil {
 			return fmt.Errorf("tmux %v: %w", args, err)
 		}
-	}
-	if err := addRightbar(cfg, outer, exe, OuterSession+":0.1"); err != nil {
-		return err
 	}
 	return setHooks(outer.Run, exe)
 }

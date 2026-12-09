@@ -26,7 +26,6 @@ const usage = `orchard — tmux project/worktree sidebar
 
   orchard                  open (or reattach to) the sidebar layout
   orchard ui               run only the sidebar TUI
-  orchard rightbar         run only the right pane (open PRs, ports)
   orchard palette          Ctrl+P popup: jump to a session or worktree, start a
                            chat, or run a command (">")
   orchard install          set up every configured CLAUDE_CONFIG_DIR: status hooks,
@@ -167,8 +166,6 @@ func run(args []string) error {
 		return launch.Run(cfg)
 	case "ui":
 		return ui.Run(cfg)
-	case "rightbar":
-		return ui.RunRightbar(cfg)
 	case "palette":
 		return ui.RunPalette(cfg)
 	case "chat-name":

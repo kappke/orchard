@@ -7,7 +7,6 @@ root = "~/projects"          # scanned recursively for git repos; a list scans s
 # editor = "nvim"            # defaults to $EDITOR, else nvim
 socket = "work"              # inner tmux server: tmux -L work
 sidebar_width = 30           # starting width; resizing (`<` `>` or mouse drag) is remembered in ~/.local/state/orchard/sidebar-width
-rightbar_width = 40          # right pane with open PRs and listening ports
 chat_dir = "~/chats"         # where Ctrl+P's "New chat" opens Claude (created when missing).
                              # Not ~: Claude Code never remembers trusting the home folder.
 confirm_default_yes = false  # true: enter answers yes to confirmations (kill session, delete worktree, quit)

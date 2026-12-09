@@ -181,7 +181,8 @@ func (s Server) Kill(name string) error {
 }
 
 // RoleOption is the outer pane option naming what each pane holds: "sidebar",
-// "work" (the inner client) or "rightbar". Set when the layout is created.
+// "work" (the inner client), or "rightbar" in layouts from older builds. Set
+// when the layout is created.
 const RoleOption = "@orchard-role"
 
 type outerPane struct{ id, tty, role string }

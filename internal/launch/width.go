@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"orchard/internal/config"
-	"orchard/internal/tmux"
 )
 
 // The sidebar width survives terminal resizes and restarts. It is saved only
@@ -60,14 +59,6 @@ func RestoreWidth(cfg *config.Config) error {
 	// resize-pane would unzoom.
 	if !ok || zoomed {
 		return nil
-	}
-	if out, err := exec.Command("tmux", "list-panes", "-t", OuterSession+":0", "-F",
-		"#{pane_id}\t#{pane_width}\t#{"+tmux.RoleOption+"}").Output(); err == nil {
-		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			if f := strings.Split(line, "\t"); len(f) == 3 && f[2] == "rightbar" && f[1] != strconv.Itoa(cfg.RightbarWidth) {
-				_ = exec.Command("tmux", "resize-pane", "-t", f[0], "-x", strconv.Itoa(cfg.RightbarWidth)).Run()
-			}
-		}
 	}
 	if width == want {
 		return nil

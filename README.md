@@ -5,7 +5,7 @@
 orchard turns one terminal into a workspace for everything under `~/projects`. Every repo and worktree gets its own tmux session, ready with Claude, a shell and your editor, and one keystroke takes you to any of them. Around your work sit:
 
 - **Sessions and repos** on the left, with live Claude status: working, waiting on you, or idle
-- **Pull requests and listening ports** on the right, for the session you're in and every session it spawned
+- **Pull requests and listening ports** in the sidebar, for the session you're in and every session it spawned
 - **Agents that delegate:** Claude can split a task into new worktrees, message them, and get reports back, all nested under the session that started it
 
 ![orchard: sessions and repos on the left, Claude in the middle, PRs and ports on the right](docs/demo.gif)
@@ -34,7 +34,7 @@ go build -o ~/.local/bin/orchard ./cmd/orchard
 orchard                      # from a plain terminal (not inside tmux)
 ```
 
-`orchard update` (or "Update orchard" in the `C-p` palette) pulls the clone it was built from, rebuilds it in place of the running binary and restarts the sidebar and rightbar on it (`orchard update <dir>` when the binary was built with `-trimpath`).
+`orchard update` (or "Update orchard" in the `C-p` palette) pulls the clone it was built from, rebuilds it in place of the running binary and restarts the sidebar on it (`orchard update <dir>` when the binary was built with `-trimpath`).
 
 On every start, `orchard` sets up every account dir from the config, plus `$CLAUDE_CONFIG_DIR` when it's set (writing only what is missing or points at another binary; `orchard install` does the same by hand):
 - status hooks in `settings.json` (backed up to `settings.json.orchard.bak` before each change)
@@ -48,6 +48,7 @@ On every start, `orchard` sets up every account dir from the config, plus `$CLAU
 | key | action |
 |---|---|
 | `j` / `k` | move |
+| `1` – `4` | focus `[1] Sessions`, `[2] Repos`, `[3] Pull requests` or `[4] Ports`. In `[3]` / `[4]`, `enter` opens the PR or `http://localhost:<port>` in the browser and `r` refreshes the PRs |
 | `enter` | open the session (create if missing) and focus it; on a repo row, opens the main worktree |
 | `h` / `l`, `space` | collapse / expand a folder or repo; `h` on something already collapsed jumps to its parent folder |
 | `w` | new worktree for the selected repo: type a branch; an existing local/remote branch is checked out, otherwise it's created from HEAD |
@@ -73,11 +74,11 @@ Picks are saved to `~/.config/orchard/projects`: one path per line, `~` allowed,
 
 To stop the project sessions too: `tmux -L work kill-server`.
 
-Clicking a pane with the mouse also moves focus. In the sidebar a click opens the session or worktree under it (creating the session if needed) or expands / collapses a repo or folder; in the right pane a click selects a row and a second click opens it; the wheel scrolls the panel under the pointer, and the row under it is highlighted. The `Ctrl+P` palette takes clicks, hover and the wheel too.
+Clicking a pane with the mouse also moves focus. In the sidebar a click opens the session or worktree under it (creating the session if needed) or expands / collapses a repo or folder; in `[3] Pull requests` and `[4] Ports` a click selects a row and a second click opens it; the wheel scrolls the panel under the pointer, and the row under it is highlighted. The `Ctrl+P` palette takes clicks, hover and the wheel too.
 
 ## How it works
 
-- **Two tmux servers.** The outer server (`tmux -L orchard`) holds three panes: `orchard ui`, `tmux -L work attach` and `orchard rightbar` (open PRs of the current session's tree via `gh`, and the ports each session's processes listen on). It has no prefix and no status bar, so every key except `Alt+B` and `Ctrl+P` reaches the inner tmux. The inner server starts with orchard's defaults (mouse, focus events, no Esc delay, extended keys, true color, `detach-on-destroy off`, a blue status bar), then loads your own tmux config as tmux would (`/etc/tmux.conf`, `~/.tmux.conf`, `~/.config/tmux/tmux.conf`), so your settings win. `~/.config/orchard/inner.tmux.conf` replaces the defaults entirely. They apply when the inner server starts.
+- **Two tmux servers.** The outer server (`tmux -L orchard`) holds two panes: `orchard ui` (sessions, repos, and the open PRs (via `gh`) and listening ports of the current session's tree) and `tmux -L work attach`. It has no prefix and no status bar, so every key except `Alt+B` and `Ctrl+P` reaches the inner tmux. The inner server starts with orchard's defaults (mouse, focus events, no Esc delay, extended keys, true color, `detach-on-destroy off`, a blue status bar), then loads your own tmux config as tmux would (`/etc/tmux.conf`, `~/.tmux.conf`, `~/.config/tmux/tmux.conf`), so your settings win. `~/.config/orchard/inner.tmux.conf` replaces the defaults entirely. They apply when the inner server starts.
 - **Sessions.** The main worktree's session is named `repo`; a linked worktree's is `repo/<dir>`. `.`, `:` and whitespace become `_`. Each new session gets windows `ai` (`claude`), `term` and `code` (`nvim .`), with `CLAUDE_CONFIG_DIR` set for the session.
 - **Worktrees** created with `w` go to `<repo>.worktrees/<branch>` next to the repo (a `/` in the branch name becomes `-`). `[[setup]]` blocks in the config prepare them: copy files like `.env` from the main checkout, symlink paths, and run a command such as `bun install --frozen-lockfile` (see `internal/config/config.example.toml`). A failing step is shown, but the session still opens.
 - **Refresh.** Sessions and status refresh every 2s. Worktree lists of the repos on screen refresh every 10s, so ones made in a terminal show up on their own. A session matching no known worktree (a fresh spawn) re-lists every repo right away. New repos still need `r`.

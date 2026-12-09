@@ -34,7 +34,6 @@ type Config struct {
 	Editor         string             `toml:"editor"`
 	Socket         string             `toml:"socket"`
 	SidebarWidth   int                `toml:"sidebar_width"`
-	RightbarWidth  int                `toml:"rightbar_width"`
 	ChatDir        string             `toml:"chat_dir"`
 	ConfirmYes     bool               `toml:"confirm_default_yes"`
 	Prune          []string           `toml:"prune"`
@@ -153,9 +152,6 @@ func (c *Config) applyDefaults() {
 	}
 	if c.SidebarWidth == 0 {
 		c.SidebarWidth = 30
-	}
-	if c.RightbarWidth == 0 {
-		c.RightbarWidth = 40
 	}
 	if c.ChatDir == "" {
 		c.ChatDir = "~/chats"

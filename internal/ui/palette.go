@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -492,11 +493,11 @@ func (p *Palette) commands() []paletteItem {
 		}
 		return p.pick("repo", repos)
 	}))
-	focus := func(role, key string) func() tea.Cmd {
+	focus := func(key string) func() tea.Cmd {
 		return func() tea.Cmd {
 			return func() tea.Msg {
-				if !tmux.FocusRole(role, key) {
-					return doneMsg{err: fmt.Errorf("no %s pane", role)}
+				if !tmux.FocusRole("sidebar", key) {
+					return doneMsg{err: errors.New("no sidebar pane")}
 				}
 				_ = launch.RestoreWidth(p.cfg)
 				return doneMsg{}
@@ -505,10 +506,10 @@ func (p *Palette) commands() []paletteItem {
 	}
 	items = append(items, p.configCommands()...)
 	return append(items,
-		cmd("Focus sessions [1]", focus("sidebar", "1")),
-		cmd("Focus repos [2]", focus("sidebar", "2")),
-		cmd("Focus pull requests [3]", focus("rightbar", "3")),
-		cmd("Focus ports [4]", focus("rightbar", "4")),
+		cmd("Focus sessions [1]", focus("1")),
+		cmd("Focus repos [2]", focus("2")),
+		cmd("Focus pull requests [3]", focus("3")),
+		cmd("Focus ports [4]", focus("4")),
 		destroy("Quit orchard", func() tea.Cmd {
 			return p.confirm("quit orchard (sessions keep running)?", func() tea.Cmd { return quit() })
 		}),

@@ -91,6 +91,12 @@ dir = "~/.claude"
 	// q quits the layout; project sessions keep running.
 	keys("M-b")
 	testenv.WaitFor(t, 5*time.Second, "Alt+B to the sidebar", func() bool { return activeRole() == "sidebar" })
+	// The PR and ports panels follow the current session, inside the sidebar.
+	keys("4")
+	waitScreen("api in [4] Ports", "no ports")
+	if r := activeRole(); r != "sidebar" {
+		t.Fatalf("4 moved focus to %q", r)
+	}
 	keys("q")
 	testenv.WaitFor(t, 5*time.Second, "the outer server to stop", func() bool { return len(outer.Sessions()) == 0 })
 	if !inner.Sessions()["api"] {

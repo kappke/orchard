@@ -18,8 +18,8 @@ func spinTick() tea.Cmd {
 	return tea.Tick(120*time.Millisecond, func(time.Time) tea.Msg { return spinMsg{} })
 }
 
-// updateWatch follows a detached `orchard update` for the sidebar and the
-// rightbar footers: a spinner while it runs, then its outcome, once.
+// updateWatch follows a detached `orchard update` for the sidebar footer: a
+// spinner while it runs, then its outcome, once.
 type updateWatch struct {
 	running bool
 	spin    int
