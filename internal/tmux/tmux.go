@@ -356,23 +356,33 @@ func (s Server) SessionOfProcess(pid int) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	return SessionOfPID(pid, panes)
+	return SessionOfPID(pid, panes.ByPID)
 }
 
-// PaneSessions maps each pane's process to its session.
-func (s Server) PaneSessions() (map[int]string, error) {
-	out, err := s.Output("list-panes", "-a", "-F", "#{pane_pid}\t#{session_name}")
+// Panes maps panes to their sessions, by the pane's process and by its id.
+type Panes struct {
+	ByPID map[int]string
+	ByID  map[string]string // "%12" → session
+}
+
+// PaneSessions lists every pane's session.
+func (s Server) PaneSessions() (Panes, error) {
+	out, err := s.Output("list-panes", "-a", "-F", "#{pane_pid}\t#{pane_id}\t#{session_name}")
 	if err != nil {
-		return nil, err
+		return Panes{}, err
 	}
-	sessions := map[int]string{}
+	panes := Panes{ByPID: map[int]string{}, ByID: map[string]string{}}
 	for _, line := range strings.Split(out, "\n") {
-		p, name, ok := strings.Cut(line, "\t")
-		if n, err := strconv.Atoi(p); ok && err == nil {
-			sessions[n] = name
+		f := strings.SplitN(line, "\t", 3)
+		if len(f) != 3 {
+			continue
 		}
+		if n, err := strconv.Atoi(f[0]); err == nil {
+			panes.ByPID[n] = f[2]
+		}
+		panes.ByID[f[1]] = f[2]
 	}
-	return sessions, nil
+	return panes, nil
 }
 
 // SessionOfPID finds, among panes (PaneSessions), the session whose pane is

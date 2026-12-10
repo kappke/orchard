@@ -14,9 +14,26 @@ type Listener struct {
 	PID  int
 	Cmd  string
 	Cwd  string
+	// TmuxSocket and TmuxPane come from the process's $TMUX and $TMUX_PANE
+	// (Linux only): processes that left their pane's process tree (detached
+	// by a container runtime, a daemonizing script) still carry them.
+	TmuxSocket, TmuxPane string
 	// Session runs the process in one of its panes; set by the caller, since
 	// this package doesn't know tmux.
 	Session string
+}
+
+// ParseTmuxEnv reads a NUL-separated environment (/proc/<pid>/environ) and
+// returns the tmux socket path from $TMUX and the pane from $TMUX_PANE.
+func ParseTmuxEnv(environ string) (socket, pane string) {
+	for _, kv := range strings.Split(environ, "\x00") {
+		if v, ok := strings.CutPrefix(kv, "TMUX="); ok {
+			socket, _, _ = strings.Cut(v, ",")
+		} else if v, ok := strings.CutPrefix(kv, "TMUX_PANE="); ok {
+			pane = v
+		}
+	}
+	return socket, pane
 }
 
 // collect drops Claude Code's own IDE/MCP listeners, which would show in

@@ -102,10 +102,23 @@ func (m *Model) loadPorts() tea.Msg {
 	listeners := ports.Listening()
 	if panes, err := m.srv.PaneSessions(); err == nil {
 		for i, l := range listeners {
-			listeners[i].Session, _ = tmux.SessionOfPID(l.PID, panes)
+			listeners[i].Session = listenerSession(m.srv.Socket, l, panes)
 		}
 	}
 	return portsMsg(listeners)
+}
+
+// listenerSession is the session whose pane started l: an ancestor pane, or
+// else the pane in its $TMUX_PANE when $TMUX is this server (a dev server
+// run through a container runtime is reparented to it, but keeps its env).
+func listenerSession(socket string, l ports.Listener, panes tmux.Panes) string {
+	if name, ok := tmux.SessionOfPID(l.PID, panes.ByPID); ok {
+		return name
+	}
+	if l.TmuxPane != "" && filepath.Base(l.TmuxSocket) == socket {
+		return panes.ByID[l.TmuxPane]
+	}
+	return ""
 }
 
 func (m *Model) infoUpdate(msg tea.Msg) tea.Cmd {
@@ -343,7 +356,8 @@ func checksGlyph(c github.Checks) string {
 }
 
 // portItems lists, for each session of the current tree, the listening
-// ports its panes started, or else whose process runs inside its worktree.
+// ports its panes started (listenerSession), or else whose process runs
+// inside its worktree.
 // Sessions rooted at $HOME can't own ports by folder, or they would claim
 // every process.
 func (m *Model) portItems() []infoItem {

@@ -49,7 +49,9 @@ func Listening() []Listener {
 				continue
 			}
 			cwd, _ := os.Readlink(dir + "/cwd")
-			byPort[port] = Listener{Port: port, PID: pid, Cmd: command(dir), Cwd: cwd}
+			environ, _ := os.ReadFile(dir + "/environ")
+			socket, pane := ParseTmuxEnv(string(environ))
+			byPort[port] = Listener{Port: port, PID: pid, Cmd: command(dir), Cwd: cwd, TmuxSocket: socket, TmuxPane: pane}
 		}
 	}
 	return collect(byPort)

@@ -33,6 +33,16 @@ func TestOwner(t *testing.T) {
 	}
 }
 
+func TestParseTmuxEnv(t *testing.T) {
+	socket, pane := ParseTmuxEnv("PWD=/p\x00TMUX=/run/user/1000/tmux-1000/work,466676,19\x00TMUX_PANE=%55\x00")
+	if socket != "/run/user/1000/tmux-1000/work" || pane != "%55" {
+		t.Fatalf("got %q %q", socket, pane)
+	}
+	if socket, pane := ParseTmuxEnv("PWD=/p\x00"); socket != "" || pane != "" {
+		t.Fatalf("no tmux: got %q %q", socket, pane)
+	}
+}
+
 func TestParseLsof(t *testing.T) {
 	out := "p613\ncControlCenter\nf8\nn*:7000\nf9\nn[::]:7000\n" +
 		"p900\ncnode\nf20\nn127.0.0.1:5173\nf21\nn[::1]:5173\n" +

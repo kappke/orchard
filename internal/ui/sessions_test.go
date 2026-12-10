@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"orchard/internal/ports"
+	"orchard/internal/tmux"
 	"strings"
 	"testing"
 
@@ -93,5 +95,22 @@ func TestFollowCurrent(t *testing.T) {
 	m.followCurrent()
 	if !m.follow {
 		t.Fatal("stopped following a session that isn't listed yet")
+	}
+}
+
+func TestListenerSession(t *testing.T) {
+	panes := tmux.Panes{ByPID: map[int]string{}, ByID: map[string]string{"%55": "chat"}}
+	for name, tc := range map[string]struct {
+		l    ports.Listener
+		want string
+	}{
+		"pane env on this server": {ports.Listener{PID: 1, TmuxSocket: "/run/tmux-1000/work", TmuxPane: "%55"}, "chat"},
+		"pane env on another":     {ports.Listener{PID: 1, TmuxSocket: "/run/tmux-1000/default", TmuxPane: "%55"}, ""},
+		"closed pane":             {ports.Listener{PID: 1, TmuxSocket: "/run/tmux-1000/work", TmuxPane: "%9"}, ""},
+		"no env":                  {ports.Listener{PID: 1}, ""},
+	} {
+		if got := listenerSession("work", tc.l, panes); got != tc.want {
+			t.Errorf("%s: got %q, want %q", name, got, tc.want)
+		}
 	}
 }
