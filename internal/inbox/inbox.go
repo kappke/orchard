@@ -93,11 +93,24 @@ func Format(msgs []Message) string {
 
 // Meta describes a session created by `orchard spawn`.
 type Meta struct {
-	Parent  string    `json:"parent"` // status key of the spawning session
-	Branch  string    `json:"branch"`
-	Brief   string    `json:"brief"` // path of the brief file
-	Routine string    `json:"routine,omitempty"`
-	Created time.Time `json:"created"`
+	Parent string `json:"parent"` // status key of the spawning session
+	// ParentID is the spawning session's tmux.SessionID: Parent goes stale
+	// when that session is renamed outside RenameSession, this doesn't.
+	ParentID string    `json:"parent_id,omitempty"`
+	Branch   string    `json:"branch"`
+	Brief    string    `json:"brief"` // path of the brief file
+	Routine  string    `json:"routine,omitempty"`
+	Created  time.Time `json:"created"`
+}
+
+// ParentName is the current name of the session that spawned this one, given
+// the running sessions' ids (tmux.Server.SessionIDs); "" when there is none.
+func (m Meta) ParentName(ids map[string]string) string {
+	if name, ok := ids[m.ParentID]; ok && m.ParentID != "" {
+		return name
+	}
+	_, name, _ := strings.Cut(m.Parent, "/")
+	return name
 }
 
 func metaPath(key string) string {

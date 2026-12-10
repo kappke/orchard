@@ -118,7 +118,7 @@ func (o *Orchard) Spawn(opts SpawnOpts) (Spawned, error) {
 	}
 	meta := inbox.Meta{Branch: t.branch, Brief: briefPath, Created: time.Now(), Routine: opts.Routine}
 	if parent != "" {
-		meta.Parent = o.key(parent)
+		meta.Parent, meta.ParentID = o.key(parent), o.Srv.SessionID(parent)
 	}
 	if err := inbox.SaveMeta(o.key(t.session), meta); err != nil {
 		return spawned, err
@@ -235,7 +235,7 @@ func (o *Orchard) Report(text string) error {
 	if !ok || meta.Parent == "" {
 		return fmt.Errorf("session %q was not spawned by another session; use `orchard send <session>`", me)
 	}
-	_, parent, _ := strings.Cut(meta.Parent, "/")
+	parent := meta.ParentName(o.Srv.SessionIDs())
 	if !o.Srv.Sessions()[parent] {
 		return fmt.Errorf("parent session %q is gone", parent)
 	}
@@ -295,6 +295,7 @@ type Entry struct {
 
 func (o *Orchard) List(asJSON bool) error {
 	sessions := o.Srv.Sessions()
+	ids := o.Srv.SessionIDs()
 	states := status.ReadAll()
 	var entries []Entry
 	for _, r := range git.Scan(o.Cfg.Roots, o.Cfg.Prune) {
@@ -313,7 +314,7 @@ func (o *Orchard) List(asJSON bool) error {
 				e.State = states[o.key(name)].State
 			}
 			if meta, ok := inbox.LoadMeta(o.key(name)); ok && meta.Parent != "" {
-				_, e.Parent, _ = strings.Cut(meta.Parent, "/")
+				e.Parent = meta.ParentName(ids)
 			}
 			entries = append(entries, e)
 		}

@@ -262,6 +262,43 @@ func TestSpawnWorktreeAndReport(t *testing.T) {
 	}
 }
 
+// A chat gets its name from Haiku after Claude starts, and tmux can rename
+// any session: the child still finds its parent by the session's id.
+func TestReportAfterParentRename(t *testing.T) {
+	f := setup(t)
+	leadPane := f.Session(socket, "chat", "cat")
+	f.Inside(socket, leadPane)
+	if _, err := f.o.Spawn(SpawnOpts{Repo: "api", Branch: "feat/x", Brief: "add the endpoint"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.srv.Run("rename-session", "-t", "=chat", "tuna-panel"); err != nil {
+		t.Fatal(err)
+	}
+
+	const child = "api/feat-x"
+	childPane, _ := f.srv.Output("display-message", "-p", "-t", "="+child+":ai", "#{pane_id}")
+	f.Inside(socket, strings.TrimSpace(childPane))
+	_ = status.Write(key("tuna-panel"), status.Working, leadPane)
+	if err := f.o.Report("endpoint done"); err != nil {
+		t.Fatal(err)
+	}
+	if msgs := inbox.Take(key("tuna-panel")); len(msgs) != 1 || msgs[0].From != child {
+		t.Fatalf("renamed parent's inbox = %+v", msgs)
+	}
+
+	f.out.Reset()
+	if err := f.o.List(true); err != nil {
+		t.Fatal(err)
+	}
+	var entries []Entry
+	_ = json.Unmarshal(f.out.Bytes(), &entries)
+	for _, e := range entries {
+		if e.Session == child && e.Parent != "tuna-panel" {
+			t.Fatalf("listed parent = %q", e.Parent)
+		}
+	}
+}
+
 func TestSpawnErrors(t *testing.T) {
 	f := setup(t)
 	for name, opts := range map[string]SpawnOpts{

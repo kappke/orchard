@@ -200,10 +200,11 @@ func (m *Model) snapshot() tea.Cmd {
 // one and the number of queued messages.
 func loadInbox(srv tmux.Server, sessions map[string]bool) (parents map[string]string, unread map[string]int) {
 	parents, unread = map[string]string{}, map[string]int{}
+	ids := srv.SessionIDs()
 	for name := range sessions {
 		key := status.Key(srv.Socket, name)
 		if meta, ok := inbox.LoadMeta(key); ok && meta.Parent != "" {
-			_, parents[name], _ = strings.Cut(meta.Parent, "/")
+			parents[name] = meta.ParentName(ids)
 		}
 		if n := inbox.Count(key); n > 0 {
 			unread[name] = n

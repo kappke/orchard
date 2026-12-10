@@ -38,6 +38,7 @@ func SaveSnapshot(srv tmux.Server) error {
 	if err != nil {
 		return nil
 	}
+	ids := srv.SessionIDs()
 	saved := []SavedSession{}
 	for _, line := range strings.Split(out, "\n") {
 		name, dir, ok := strings.Cut(line, "\t")
@@ -50,7 +51,7 @@ func SaveSnapshot(srv tmux.Server) error {
 			if meta.Routine != "" {
 				continue
 			}
-			_, s.Parent, _ = strings.Cut(meta.Parent, "/")
+			s.Parent = meta.ParentName(ids)
 			s.Branch = meta.Branch
 		}
 		if st, ok := status.Read(key); ok {

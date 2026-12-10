@@ -70,6 +70,31 @@ func (s Server) Sessions() map[string]bool {
 	return set
 }
 
+// sessionIDFormat is a session id that survives renames and never matches a
+// session of an earlier server (tmux numbers sessions from $0 again).
+const sessionIDFormat = "#{pid}#{session_id}"
+
+// SessionIDs maps each session's stable id (SessionID) to its current name.
+func (s Server) SessionIDs() map[string]string {
+	out, _ := s.Output("list-sessions", "-F", sessionIDFormat+"\t#{session_name}")
+	ids := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if id, name, ok := strings.Cut(line, "\t"); ok {
+			ids[id] = name
+		}
+	}
+	return ids
+}
+
+// SessionID returns the id of the session named name, "" when there is none.
+func (s Server) SessionID(name string) string {
+	out, err := s.Output("display-message", "-p", "-t", "="+name+":", sessionIDFormat)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
 // SessionPaths returns each session's start directory (its worktree).
 func (s Server) SessionPaths() map[string]string {
 	out, _ := s.Output("list-sessions", "-F", "#{session_name}\t#{session_path}")
