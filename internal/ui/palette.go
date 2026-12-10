@@ -16,6 +16,7 @@ import (
 	"orchard/internal/git"
 	"orchard/internal/launch"
 	"orchard/internal/routine"
+	"orchard/internal/selfupdate"
 	"orchard/internal/status"
 	"orchard/internal/tmux"
 	"orchard/internal/workspace"
@@ -65,6 +66,7 @@ type Palette struct {
 	account string
 
 	updating bool // "Update orchard" is running; enter backgrounds it
+	subOnly  bool // opened on a sub-list (the changelog): esc closes
 	spin     int
 }
 
@@ -99,8 +101,14 @@ type paletteSnapshot struct {
 	executions []routine.Execution
 }
 
-func RunPalette(cfg *config.Config) error {
+// RunPalette runs the palette; with changelog it opens on what the last
+// update pulled.
+func RunPalette(cfg *config.Config, changelog bool) error {
 	p := &Palette{cfg: cfg, srv: tmux.Server{Socket: cfg.Socket}, sessions: map[string]bool{}, hover: -1}
+	if changelog {
+		p.showChangelog(selfupdate.Load().Commits)
+		p.subOnly = true
+	}
 	_, err := tea.NewProgram(p, tea.WithAltScreen(), tea.WithMouseAllMotion()).Run()
 	return err
 }
@@ -219,7 +227,7 @@ func (p *Palette) key(k tea.KeyMsg) tea.Cmd {
 	// The popup also receives the Ctrl+P that opened it, so it can't close
 	// the palette.
 	case "esc":
-		if p.sub != nil {
+		if p.sub != nil && !p.subOnly {
 			p.sub, p.subTyped, p.query, p.cursor = nil, nil, ">", 0
 			return nil
 		}

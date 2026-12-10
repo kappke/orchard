@@ -12,3 +12,13 @@ func TestLoadDeadRunIsFailed(t *testing.T) {
 		t.Fatalf("dead pid: got %+v, want failed", s)
 	}
 }
+
+func TestParseLog(t *testing.T) {
+	got := parseLog("cfe89ca\tPalette: New project…\n328722e\tRoutines: don't reap\tyet\n")
+	if len(got) != 2 || got[0] != (Commit{"cfe89ca", "Palette: New project…"}) || got[1].Subject != "Routines: don't reap\tyet" {
+		t.Fatalf("got %+v", got)
+	}
+	if got := parseLog(""); len(got) != 0 {
+		t.Fatalf("empty log: %+v", got)
+	}
+}

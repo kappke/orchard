@@ -272,6 +272,16 @@ func FocusRole(role string, keys ...string) bool {
 	return false
 }
 
+// Popup opens command in a popup framed like the palette's (Ctrl+P in
+// outer.tmux.conf) on the client showing this pane. tmux ignores it while
+// that client has a popup open.
+func Popup(command string) error {
+	if os.Getenv("TMUX") == "" {
+		return &Error{"not inside tmux"}
+	}
+	return exec.Command("tmux", "display-popup", "-E", "-w", "90", "-h", "24", "-T", " orchard ", command).Run()
+}
+
 func SelectOuterPane(id string) {
 	_ = exec.Command("tmux", "select-pane", "-t", id).Run()
 }

@@ -24,8 +24,13 @@ func (p *Palette) configCommands() []paletteItem {
 	items := []paletteItem{
 		cmd("Edit config ("+tildePath(config.Path())+")", p.editConfig),
 		cmd("Update orchard (git pull + build)", p.update),
-		{name: "New routine…", glyph: primaryStyle.Render("›"), style: primaryStyle, act: p.newRoutine},
 	}
+	if commits := selfupdate.Load().Commits; len(commits) > 0 {
+		items = append(items, cmd("What's new in orchard (last update)", func() tea.Cmd { return p.showChangelog(commits) }))
+	}
+	items = append(items,
+		paletteItem{name: "New routine…", glyph: primaryStyle.Render("›"), style: primaryStyle, act: p.newRoutine},
+	)
 	if len(p.cfg.Routines) > 0 {
 		items = append(items,
 			cmd("Routines", func() tea.Cmd { return p.pick("routine", p.routineItems(p.routineActions)) }),
@@ -56,12 +61,28 @@ func (p *Palette) updateTick() tea.Cmd {
 		p.spin++
 		return spinTick()
 	case selfupdate.Done:
-		return tea.Quit
+		if len(s.Commits) == 0 {
+			return tea.Quit
+		}
+		p.updating = false
+		return p.showChangelog(s.Commits)
 	default:
 		p.updating = false
 		p.msg = "error: " + s.Err
 		return nil
 	}
+}
+
+// showChangelog lists the commits an update pulled, newest first.
+func (p *Palette) showChangelog(commits []selfupdate.Commit) tea.Cmd {
+	items := make([]paletteItem, 0, len(commits))
+	for _, c := range commits {
+		items = append(items, paletteItem{name: c.Subject, detail: c.Hash, glyph: dimStyle.Render("•")})
+	}
+	if len(items) == 0 {
+		items = append(items, paletteItem{name: "no new commits in the last update", glyph: dimStyle.Render("•")})
+	}
+	return p.pick(fmt.Sprintf("orchard: %d new commits", len(commits)), items)
 }
 
 // edit opens path in the configured editor inside the popup; done turns the

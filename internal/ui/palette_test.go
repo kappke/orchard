@@ -11,6 +11,7 @@ import (
 	"orchard/internal/config"
 	"orchard/internal/git"
 	"orchard/internal/routine"
+	"orchard/internal/selfupdate"
 )
 
 func TestFuzzy(t *testing.T) {
@@ -185,5 +186,17 @@ func TestPaletteNewProject(t *testing.T) {
 	}
 	if cmd := p.newProject("/work", "../escape"); cmd != nil || !strings.HasPrefix(p.msg, "error:") {
 		t.Errorf("escaping name: msg %q", p.msg)
+	}
+}
+
+func TestPaletteChangelog(t *testing.T) {
+	p := &Palette{cfg: &config.Config{}, sessions: map[string]bool{}, subOnly: true}
+	p.showChangelog([]selfupdate.Commit{{Hash: "cfe89ca", Subject: "New project"}, {Hash: "328722e", Subject: "Reap"}})
+	items := p.items()
+	if p.subLabel != "orchard: 2 new commits" || len(items) != 2 || items[0].name != "New project" || items[0].detail != "cfe89ca" {
+		t.Fatalf("label %q items %+v", p.subLabel, items)
+	}
+	if cmd := p.key(tea.KeyMsg{Type: tea.KeyEsc}); cmd == nil {
+		t.Error("esc on the changelog popup didn't close it")
 	}
 }

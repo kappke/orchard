@@ -30,10 +30,16 @@ const (
 )
 
 type State struct {
-	Phase string    `json:"phase"`
-	PID   int       `json:"pid,omitempty"`
-	Err   string    `json:"err,omitempty"`
-	Ended time.Time `json:"ended,omitzero"`
+	Phase   string    `json:"phase"`
+	PID     int       `json:"pid,omitempty"`
+	Err     string    `json:"err,omitempty"`
+	Ended   time.Time `json:"ended,omitzero"`
+	Commits []Commit  `json:"commits,omitempty"` // what the last update pulled, newest first
+}
+
+type Commit struct {
+	Hash    string `json:"hash"`
+	Subject string `json:"subject"`
 }
 
 func statePath() string { return filepath.Join(config.StateDir(), "update.json") }
@@ -79,8 +85,8 @@ func Start() error {
 // clone; empty means the one this binary was built from.
 func Run(dir string, w io.Writer) error {
 	save(State{Phase: Running, PID: os.Getpid()})
-	out, err := run(dir, w)
-	s := State{Phase: Done, Ended: time.Now()}
+	out, commits, err := run(dir, w)
+	s := State{Phase: Done, Ended: time.Now(), Commits: commits}
 	if err != nil {
 		s.Phase, s.Err = Failed, err.Error()
 	} else {
@@ -96,7 +102,7 @@ func Run(dir string, w io.Writer) error {
 	return err
 }
 
-func run(dir string, w io.Writer) (string, error) {
+func run(dir string, w io.Writer) (string, []Commit, error) {
 	if dir == "" {
 		// This file's compile-time path, which a -trimpath build doesn't keep.
 		if _, file, _, ok := runtime.Caller(0); ok && filepath.IsAbs(file) {
@@ -104,19 +110,45 @@ func run(dir string, w io.Writer) (string, error) {
 		}
 	}
 	if dir == "" {
-		return "", errors.New("can't tell where orchard was cloned: run `orchard update <clone dir>`")
+		return "", nil, errors.New("can't tell where orchard was cloned: run `orchard update <clone dir>`")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "cmd", "orchard")); err != nil {
-		return "", fmt.Errorf("%s is not an orchard clone: run `orchard update <clone dir>`", dir)
+		return "", nil, fmt.Errorf("%s is not an orchard clone: run `orchard update <clone dir>`", dir)
 	}
 	out, err := target()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
+	before := head(dir)
 	if err := runIn(dir, w, pullTimeout, "git", "pull", "--ff-only"); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return out, runIn(dir, w, 0, "go", "build", "-o", out, "./cmd/orchard")
+	var commits []Commit
+	if before != "" {
+		commits = pulled(dir, before)
+	}
+	return out, commits, runIn(dir, w, 0, "go", "build", "-o", out, "./cmd/orchard")
+}
+
+func head(dir string) string {
+	out, _ := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	return strings.TrimSpace(string(out))
+}
+
+// pulled lists the commits after before, newest first.
+func pulled(dir, before string) []Commit {
+	out, _ := exec.Command("git", "-C", dir, "log", "--format=%h%x09%s", before+"..HEAD").Output()
+	return parseLog(string(out))
+}
+
+func parseLog(out string) []Commit {
+	var commits []Commit
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if hash, subject, ok := strings.Cut(line, "\t"); ok {
+			commits = append(commits, Commit{Hash: hash, Subject: subject})
+		}
+	}
+	return commits
 }
 
 // target is the running binary, so the build replaces it wherever it is

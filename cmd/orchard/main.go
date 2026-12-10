@@ -28,6 +28,7 @@ const usage = `orchard — tmux project/worktree sidebar
   orchard ui               run only the sidebar TUI
   orchard palette          Ctrl+P popup: jump to a session or worktree, start a
                            chat, or run a command (">")
+  orchard palette changelog  the palette on what the last update pulled
   orchard install          set up every configured CLAUDE_CONFIG_DIR: status hooks,
                            allow rules for the agent commands, orchard-delegate skill
                            (orchard does this by itself on every start)
@@ -167,7 +168,7 @@ func run(args []string) error {
 	case "ui":
 		return ui.Run(cfg)
 	case "palette":
-		return ui.RunPalette(cfg)
+		return ui.RunPalette(cfg, len(args) > 1 && args[1] == "changelog")
 	case "chat-name":
 		// Started detached by the palette for a new chat.
 		if len(args) != 4 {

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -8,6 +10,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"orchard/internal/selfupdate"
+	"orchard/internal/tmux"
+	"orchard/internal/workspace"
 )
 
 var spinFrames = []string{"|", "/", "-", "\\"}
@@ -49,13 +53,31 @@ func (u *updateWatch) step(msg *string) tea.Cmd {
 		return spinTick()
 	}
 	u.running = false
-	if s.Ended.After(u.seen) {
-		u.seen = s.Ended
-		*msg = "orchard updated"
-		if s.Phase == selfupdate.Failed {
-			*msg = "error: update: " + s.Err
-		}
+	if !s.Ended.After(u.seen) {
+		return nil
 	}
+	u.seen = s.Ended
+	switch {
+	case s.Phase == selfupdate.Failed:
+		*msg = "error: update: " + s.Err
+	case len(s.Commits) == 0:
+		*msg = "orchard updated (no new commits)"
+	default:
+		*msg = fmt.Sprintf("orchard updated: %d new commits", len(s.Commits))
+		return showChangelog
+	}
+	return nil
+}
+
+// showChangelog opens the palette on the update's commits. When the palette
+// that started the update is still open, tmux ignores this and the palette
+// lists them itself.
+func showChangelog() tea.Msg {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	_ = tmux.Popup(workspace.ShellQuote(exe) + " palette changelog")
 	return nil
 }
 
