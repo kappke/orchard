@@ -114,3 +114,24 @@ func TestListenerSession(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionsBoxCountsHidden(t *testing.T) {
+	m := &Model{
+		cfg:      &config.Config{},
+		sessions: map[string]bool{"a": true, "b": true, "c": true, "d": true, "e": true},
+		scanned:  true,
+		width:    30,
+	}
+	order := m.sessionOrder()
+	if last := lastLine(m.sessionsBox(order, 5)); !strings.Contains(last, "+2 sessions") {
+		t.Fatalf("3 of 5 shown, bottom border = %q", last)
+	}
+	if last := lastLine(m.sessionsBox(order, 6)); !strings.Contains(last, "+1 session ") {
+		t.Fatalf("4 of 5 shown, bottom border = %q", last)
+	}
+	if last := lastLine(m.sessionsBox(order, 7)); strings.Contains(last, "+") {
+		t.Fatalf("all shown, bottom border = %q", last)
+	}
+}
+
+func lastLine(s string) string { return s[strings.LastIndex(s, "\n")+1:] }

@@ -62,8 +62,16 @@ func (u *updateWatch) step(msg *string) tea.Cmd {
 // inBorder writes the spinner into the bottom border of b, the last box
 // of a bar, while an update runs.
 func (u *updateWatch) inBorder(b string, width int, focused bool) string {
+	if !u.running {
+		return b
+	}
+	return labelBottom(b, " "+spinner(u.spin)+" updating orchard… ", width, focused)
+}
+
+// labelBottom writes label into the bottom border of box b.
+func labelBottom(b, label string, width int, focused bool) string {
 	i := strings.LastIndex(b, "\n")
-	if !u.running || i < 0 {
+	if i < 0 {
 		return b
 	}
 	style := borderStyle
@@ -71,6 +79,6 @@ func (u *updateWatch) inBorder(b string, width int, focused bool) string {
 		style = focusStyle
 	}
 	inner := max(width-2, 0)
-	label := truncate(" "+spinner(u.spin)+" updating orchard… ", max(inner-1, 0))
+	label = truncate(label, max(inner-1, 0))
 	return b[:i+1] + style.Render("╰─") + label + style.Render(strings.Repeat("─", max(inner-1-lipgloss.Width(label), 0))+"╯")
 }

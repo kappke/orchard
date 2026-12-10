@@ -1422,7 +1422,16 @@ func (m *Model) sessionsBox(order []row, height int) string {
 	for i := m.sessOffset; i < len(order) && i < m.sessOffset+h; i++ {
 		lines = append(lines, m.renderSession(order[i], rowLook(i == m.sessCursor, m.panel == sessionsPanel && !m.blurred, m.hover == pointer{sessionsPanel, i}), w))
 	}
-	return box("[1]─Sessions", lines, m.width, height, m.panel == sessionsPanel && !m.blurred, len(order), m.sessOffset)
+	focused := m.panel == sessionsPanel && !m.blurred
+	b := box("[1]─Sessions", lines, m.width, height, focused, len(order), m.sessOffset)
+	if hidden := len(order) - h; hidden > 0 && h > 0 {
+		noun := "sessions"
+		if hidden == 1 {
+			noun = "session"
+		}
+		b = labelBottom(b, fmt.Sprintf(" +%d %s ", hidden, noun), m.width, focused)
+	}
+	return b
 }
 
 func (m *Model) reposBox(height int) string {
