@@ -14,6 +14,9 @@ type Listener struct {
 	PID  int
 	Cmd  string
 	Cwd  string
+	// Session runs the process in one of its panes; set by the caller, since
+	// this package doesn't know tmux.
+	Session string
 }
 
 // collect drops Claude Code's own IDE/MCP listeners, which would show in
@@ -118,16 +121,25 @@ func ParseTCP(data string) map[uint64]int {
 }
 
 // Owner returns the key whose directory contains cwd, preferring the
-// deepest one, or "" when none does.
+// deepest one, or "" when none does or when several keys share the deepest
+// directory (sessions opened in the same folder): picking one would be a
+// guess, and map order would change it on every refresh.
 func Owner(cwd string, dirs map[string]string) string {
-	best, bestLen := "", -1
+	best, bestDir, bestLen := "", "", -1
+	tied := false
 	for key, dir := range dirs {
-		if dir == "" {
+		if dir == "" || (cwd != dir && !strings.HasPrefix(cwd, strings.TrimSuffix(dir, "/")+"/")) {
 			continue
 		}
-		if (cwd == dir || strings.HasPrefix(cwd, strings.TrimSuffix(dir, "/")+"/")) && len(dir) > bestLen {
-			best, bestLen = key, len(dir)
+		switch {
+		case len(dir) > bestLen:
+			best, bestDir, bestLen, tied = key, dir, len(dir), false
+		case dir == bestDir:
+			tied = true
 		}
+	}
+	if tied {
+		return ""
 	}
 	return best
 }

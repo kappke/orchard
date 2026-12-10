@@ -15,13 +15,17 @@ func TestParseTCP(t *testing.T) {
 }
 
 func TestOwner(t *testing.T) {
-	dirs := map[string]string{"app": "/p/app", "app/wt": "/p/app/.worktrees/wt", "apple": "/p/apple"}
+	dirs := map[string]string{
+		"app": "/p/app", "app/wt": "/p/app/.worktrees/wt", "apple": "/p/apple",
+		"chat": "/p/shared", "reviews": "/p/shared",
+	}
 	for cwd, want := range map[string]string{
 		"/p/app":                   "app",
 		"/p/app/web":               "app",
 		"/p/app/.worktrees/wt/api": "app/wt",
 		"/p/apple":                 "apple",
 		"/p/other":                 "",
+		"/p/shared/web":            "",
 	} {
 		if got := Owner(cwd, dirs); got != want {
 			t.Errorf("Owner(%q) = %q, want %q", cwd, got, want)

@@ -19,6 +19,7 @@ import (
 	"orchard/internal/git"
 	"orchard/internal/github"
 	"orchard/internal/ports"
+	"orchard/internal/tmux"
 )
 
 // The sidebar's [3] Pull requests and [4] Ports panels show the open PRs of
@@ -97,7 +98,15 @@ func (m *Model) loadCurrent() tea.Msg {
 	return currentMsg("")
 }
 
-func (m *Model) loadPorts() tea.Msg { return portsMsg(ports.Listening()) }
+func (m *Model) loadPorts() tea.Msg {
+	listeners := ports.Listening()
+	if panes, err := m.srv.PaneSessions(); err == nil {
+		for i, l := range listeners {
+			listeners[i].Session, _ = tmux.SessionOfPID(l.PID, panes)
+		}
+	}
+	return portsMsg(listeners)
+}
 
 func (m *Model) infoUpdate(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
@@ -334,8 +343,9 @@ func checksGlyph(c github.Checks) string {
 }
 
 // portItems lists, for each session of the current tree, the listening
-// ports whose process runs inside its worktree. Sessions rooted at $HOME
-// can't own ports, or they would claim every process.
+// ports its panes started, or else whose process runs inside its worktree.
+// Sessions rooted at $HOME can't own ports by folder, or they would claim
+// every process.
 func (m *Model) portItems() []infoItem {
 	if len(m.info.tree) == 0 {
 		return []infoItem{{text: "no session", style: dimStyle}}
@@ -349,7 +359,11 @@ func (m *Model) portItems() []infoItem {
 	}
 	bySession := map[string][]ports.Listener{}
 	for _, l := range m.info.listeners {
-		if owner := ports.Owner(l.Cwd, dirs); owner != "" {
+		owner := l.Session
+		if owner == "" {
+			owner = ports.Owner(l.Cwd, dirs)
+		}
+		if owner != "" {
 			bySession[owner] = append(bySession[owner], l)
 		}
 	}

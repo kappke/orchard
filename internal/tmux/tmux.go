@@ -352,9 +352,18 @@ func (s Server) Paste(pane, text string) error {
 // because Claude Code strips $TMUX/$TMUX_PANE from its Bash tool, so agent
 // commands can't use CurrentSession.
 func (s Server) SessionOfProcess(pid int) (string, bool) {
-	out, err := s.Output("list-panes", "-a", "-F", "#{pane_pid}\t#{session_name}")
+	panes, err := s.PaneSessions()
 	if err != nil {
 		return "", false
+	}
+	return SessionOfPID(pid, panes)
+}
+
+// PaneSessions maps each pane's process to its session.
+func (s Server) PaneSessions() (map[int]string, error) {
+	out, err := s.Output("list-panes", "-a", "-F", "#{pane_pid}\t#{session_name}")
+	if err != nil {
+		return nil, err
 	}
 	sessions := map[int]string{}
 	for _, line := range strings.Split(out, "\n") {
@@ -363,8 +372,14 @@ func (s Server) SessionOfProcess(pid int) (string, bool) {
 			sessions[n] = name
 		}
 	}
+	return sessions, nil
+}
+
+// SessionOfPID finds, among panes (PaneSessions), the session whose pane is
+// an ancestor of pid.
+func SessionOfPID(pid int, panes map[int]string) (string, bool) {
 	for i := 0; i < 64 && pid > 1; i++ {
-		if name, ok := sessions[pid]; ok {
+		if name, ok := panes[pid]; ok {
 			return name, true
 		}
 		pid = parentPID(pid)
