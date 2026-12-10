@@ -179,3 +179,17 @@ func TestMarkBase(t *testing.T) {
 		t.Fatalf("no default: %+v", got)
 	}
 }
+
+func TestInit(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tools", "new")
+	if err := Init(dir); err != nil {
+		t.Fatal(err)
+	}
+	wts, err := ListWorktrees(dir)
+	if err != nil || len(wts) != 1 || !wts[0].Main || wts[0].Missing {
+		t.Fatalf("worktrees %+v, err %v", wts, err)
+	}
+	if err := Init(dir); err == nil {
+		t.Error("Init over an existing folder succeeded")
+	}
+}

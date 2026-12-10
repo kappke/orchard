@@ -164,3 +164,26 @@ func TestConfirmDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestPaletteNewProject(t *testing.T) {
+	p := &Palette{
+		cfg:      &config.Config{Roots: config.Roots{"/src", "/work"}},
+		sessions: map[string]bool{},
+	}
+	p.query = ">new project"
+	items := p.items()
+	if len(items) == 0 || items[0].name != "New project…" {
+		t.Fatalf("items = %v", items)
+	}
+	items[0].act()
+	if p.subLabel != "root" || len(p.sub) != 2 {
+		t.Fatalf("sub %q %v", p.subLabel, p.sub)
+	}
+	p.sub[1].act()
+	if p.onInput == nil || p.ask != "new project in /work" {
+		t.Fatalf("ask %q", p.ask)
+	}
+	if cmd := p.newProject("/work", "../escape"); cmd != nil || !strings.HasPrefix(p.msg, "error:") {
+		t.Errorf("escaping name: msg %q", p.msg)
+	}
+}

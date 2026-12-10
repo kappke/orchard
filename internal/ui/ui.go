@@ -249,22 +249,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.repos[i].Worktrees = wts
 			}
 		}
-		// Open repos whose sessions only now match a worktree (just spawned).
-		for _, r := range m.repos {
-			for _, wt := range r.Worktrees {
-				if m.unknown[tmux.SessionName(r.Name, wt)] {
-					m.expanded[r.Path] = true
-					m.openDirsFor(r.Path)
-				}
-			}
-		}
-		m.unknown = m.unknownSessions(m.sessions)
+		m.placeUnknown()
 		m.restore(key)
 		m.followCurrent()
 	case snapshotMsg:
 		spin := m.update.check(&m.msg)
-		// A session for a worktree we don't know yet (e.g. just spawned):
-		// re-list every repo's worktrees so it can be placed.
+		// A session for a worktree we don't know yet (just spawned, or in a
+		// project just created): rescan so it can be placed.
 		refresh := m.scanned && m.hasNewUnknown(msg.sessions)
 		m.expandNewSessions(msg.sessions)
 		m.sessions, m.states, m.info.paths = msg.sessions, msg.states, msg.paths
@@ -273,7 +264,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds := []tea.Cmd{spin, m.retree()}
 		if refresh {
 			m.unknown = m.unknownSessions(m.sessions)
-			cmds = append(cmds, m.refreshWorktrees(true))
+			cmds = append(cmds, m.scan())
 		}
 		return m, tea.Batch(cmds...)
 	case reposMsg:
@@ -286,6 +277,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		cmds := []tea.Cmd{m.snapshot()}
 		if msg.rescan {
+			m.unknown = m.unknownSessions(m.sessions)
 			cmds = append(cmds, m.scan())
 		}
 		return m, tea.Batch(cmds...)
@@ -372,6 +364,9 @@ func (m *Model) setRepos(repos []git.Repo) {
 			m.expanded[r.Path] = true
 		}
 	}
+	if m.scanned {
+		m.placeUnknown()
+	}
 	m.scanned = true
 	if m.msg == "scanning…" {
 		m.msg = fmt.Sprintf("%d repos", len(repos))
@@ -380,6 +375,20 @@ func (m *Model) setRepos(repos []git.Repo) {
 		key, m.focus = m.focus, ""
 	}
 	m.restore(key)
+}
+
+// placeUnknown opens repos whose sessions only now match a worktree (just
+// spawned, or a project just created).
+func (m *Model) placeUnknown() {
+	for _, r := range m.repos {
+		for _, wt := range r.Worktrees {
+			if m.unknown[tmux.SessionName(r.Name, wt)] {
+				m.expanded[r.Path] = true
+				m.openDirsFor(r.Path)
+			}
+		}
+	}
+	m.unknown = m.unknownSessions(m.sessions)
 }
 
 // knownSessions is the session name of every known worktree.

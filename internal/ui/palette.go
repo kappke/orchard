@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -493,6 +494,20 @@ func (p *Palette) commands() []paletteItem {
 		}
 		return p.pick("repo", repos)
 	}))
+	newProject := func(root string) tea.Cmd {
+		return p.askFor("new project in "+tildePath(root), "", func(name string) tea.Cmd { return p.newProject(root, name) })
+	}
+	items = append(items, create("New project…", func() tea.Cmd {
+		if len(p.cfg.Roots) == 1 {
+			return newProject(p.cfg.Roots[0])
+		}
+		var roots []paletteItem
+		for _, root := range p.cfg.Roots {
+			roots = append(roots, paletteItem{name: tildePath(root), glyph: dimStyle.Render("›"),
+				act: func() tea.Cmd { return newProject(root) }})
+		}
+		return p.pick("root", roots)
+	}))
 	focus := func(key string) func() tea.Cmd {
 		return func() tea.Cmd {
 			return func() tea.Msg {
@@ -631,6 +646,33 @@ func (p *Palette) addWorktree(repo git.Repo, branch string) tea.Cmd {
 			d.err = setupErr
 		}
 		return d
+	}
+}
+
+// newProject creates the repo root/name (name may hold subfolders) and
+// opens its session.
+func (p *Palette) newProject(root, name string) tea.Cmd {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+	dir := filepath.Join(root, name)
+	if rel, err := filepath.Rel(root, dir); err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+		p.msg = "error: " + name + " is not inside " + tildePath(root)
+		return nil
+	}
+	paths := []string{dir}
+	for _, repo := range p.repos {
+		paths = append(paths, repo.Path)
+	}
+	repo := git.Repo{Name: git.RepoNames(p.cfg.Roots, paths)[dir], Path: dir}
+	p.msg = "creating " + tildePath(dir) + "…"
+	cfg, srv := p.cfg, p.srv
+	return func() tea.Msg {
+		if err := git.Init(dir); err != nil {
+			return doneMsg{err: err}
+		}
+		return openWorktree(cfg, srv, repo, repo.Main())()
 	}
 }
 

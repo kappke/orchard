@@ -256,6 +256,22 @@ func AddWorktree(repoPath, branch string) (string, error) {
 	return dir, nil
 }
 
+// Init creates path and an empty repo in it. It refuses a path that exists,
+// so it never turns a folder with something in it into a repo.
+func Init(path string) error {
+	if _, err := os.Stat(path); err == nil {
+		return &cmdError{path + " already exists"}
+	}
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		return err
+	}
+	out, err := exec.Command("git", "init", "--quiet", path).CombinedOutput()
+	if err != nil {
+		return &cmdError{strings.TrimSpace(string(out))}
+	}
+	return nil
+}
+
 // RemoveWorktree deletes a linked worktree. git refuses when it has
 // uncommitted changes or untracked files.
 func RemoveWorktree(repoPath, wtPath string) error {
