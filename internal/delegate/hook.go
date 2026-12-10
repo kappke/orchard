@@ -14,7 +14,7 @@ import (
 
 // reapLater runs `orchard routine reap` detached: the session can't be
 // killed from inside this hook, which runs in it.
-func reapLater(key, pane string) {
+var reapLater = func(key, pane string) {
 	workspace.Detach("routine", "reap", key, pane)
 }
 
@@ -22,6 +22,16 @@ func reapLater(key, pane string) {
 // orchard uses.
 type HookInput struct {
 	SessionID string `json:"session_id"`
+	// Stop only: background agents, shells and scheduled wakeups that will
+	// resume this Claude later, so the turn ending doesn't mean it's done.
+	BackgroundTasks []json.RawMessage `json:"background_tasks"`
+	SessionCrons    []json.RawMessage `json:"session_crons"`
+}
+
+// Paused reports whether a Stop leaves work in flight that will wake
+// Claude again.
+func (in HookInput) Paused() bool {
+	return len(in.BackgroundTasks) > 0 || len(in.SessionCrons) > 0
 }
 
 // ReadHookInput parses a hook's stdin; anything unreadable yields the zero
@@ -74,9 +84,12 @@ func Hook(event string, in HookInput) string {
 		}
 		write(status.Idle)
 		// A routine's session closes once Claude is done, unless the user is
-		// watching it (then they've taken over).
-		if meta, ok := inbox.LoadMeta(key); ok && meta.Routine != "" && !srv.Watched(session) {
-			reapLater(key, pane)
+		// watching it (then they've taken over) or it is only waiting on its
+		// own background work.
+		if meta, ok := inbox.LoadMeta(key); ok && meta.Routine != "" {
+			if !in.Paused() && !srv.Watched(session) {
+				reapLater(key, pane)
+			}
 			return ""
 		}
 		if prev.State != status.Idle && !srv.Watched(session) {

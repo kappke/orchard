@@ -138,6 +138,27 @@ func TestHookStates(t *testing.T) {
 	}
 }
 
+func TestHookStopReapsRoutineOnlyWhenDone(t *testing.T) {
+	f := setup(t)
+	f.Inside(socket, f.Session(socket, "routine/deps", ""))
+	_ = inbox.SaveMeta(key("routine/deps"), inbox.Meta{Routine: "deps"})
+	reaped := 0
+	orig := reapLater
+	reapLater = func(string, string) { reaped++ }
+	t.Cleanup(func() { reapLater = orig })
+
+	task := json.RawMessage(`{"id":"a1","type":"subagent","status":"running"}`)
+	Hook("stop", HookInput{BackgroundTasks: []json.RawMessage{task}})
+	Hook("stop", HookInput{SessionCrons: []json.RawMessage{task}})
+	if reaped != 0 {
+		t.Fatalf("reaped while background work was in flight")
+	}
+	Hook("stop", HookInput{BackgroundTasks: []json.RawMessage{}})
+	if reaped != 1 {
+		t.Fatalf("reaped %d times once done", reaped)
+	}
+}
+
 func TestHookStopDeliversQueuedMessages(t *testing.T) {
 	f := setup(t)
 	f.Inside(socket, f.Session(socket, "api", ""))
