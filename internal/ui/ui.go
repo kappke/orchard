@@ -1373,13 +1373,14 @@ func (m *Model) View() string {
 	prs, portList := m.prItems(), m.portItems()
 
 	// PRs and ports take what they list, up to a quarter each; sessions up
-	// to a third of the rest; repos fill what is left.
+	// to two thirds of the rest (a third hid sessions whenever the current
+	// tree had many PRs or ports); repos fill what is left.
 	var heights [4]int
 	most := max(avail/4, 3)
 	heights[prPanel] = min(len(prs)+2, most)
 	heights[portsPanel] = min(len(portList)+2, most)
 	rest := avail - heights[prPanel] - heights[portsPanel]
-	sessRows := min(max(len(order), 1), max((rest-2)/3, 1))
+	sessRows := min(max(len(order), 1), max((rest-4)*2/3, 1))
 	heights[sessionsPanel] = sessRows + 2
 	heights[reposPanel] = rest - sessRows - 2
 	if heights[reposPanel] < 3 {
