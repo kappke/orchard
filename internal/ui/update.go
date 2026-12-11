@@ -72,12 +72,15 @@ func (u *updateWatch) step(msg *string) tea.Cmd {
 // showChangelog opens the palette on the update's commits. When the palette
 // that started the update is still open, tmux ignores this and the palette
 // lists them itself.
-func showChangelog() tea.Msg {
+func showChangelog() tea.Msg { return openPalette(ChangelogView) }
+
+// openPalette opens the palette popup on one of its views.
+func openPalette(view string) tea.Msg {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil
 	}
-	_ = tmux.Popup(workspace.ShellQuote(exe) + " palette changelog")
+	_ = tmux.Popup(workspace.ShellQuote(exe) + " palette " + view)
 	return nil
 }
 

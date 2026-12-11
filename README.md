@@ -38,7 +38,7 @@ orchard                      # from a plain terminal (not inside tmux)
 
 On every start, `orchard` sets up every account dir from the config, plus `$CLAUDE_CONFIG_DIR` when it's set (writing only what is missing or points at another binary; `orchard install` does the same by hand):
 - status hooks in `settings.json` (backed up to `settings.json.orchard.bak` before each change)
-- allow rules for `orchard list`, `spawn`, `send` and `report`, so agents can delegate without a permission prompt
+- allow rules for `orchard list`, `spawn`, `send`, `report` and `notice`, so agents can delegate without a permission prompt
 - the `orchard-delegate` skill (`skills/orchard-delegate/SKILL.md`), which teaches agents to delegate work in other repos instead of editing them
 
 `orchard uninstall` removes all three. The old names `install-hooks` / `remove-hooks` still work.
@@ -59,12 +59,13 @@ On every start, `orchard` sets up every account dir from the config, plus `$CLAU
 | `s` | pick / unpick the repo under the cursor; on a folder, picks every repo inside (or unpicks them all if they are all picked) |
 | `a` | toggle between picked repos (flat list) and all repos (folder tree; picked repos show `✓`, folders show how many are picked) |
 | `r` | rescan repos and worktrees |
+| `N` | open the [notifications](#notifications); the footer shows `N <n> new` while some are unread |
 | `?` | key help |
 | `q` / `Q` | quit: shut down the sidebar layout. Project sessions on `-L work` keep running; `orchard` rebuilds the layout |
 | `<` / `>` | make the sidebar narrower / wider (or drag the border with the mouse) |
 | **`Alt+↑`** / **`Alt+↓`** | switch to the previous / next running session, in sidebar order. Works from the session pane too, and doesn't move focus |
 | **`Alt+B`** / **`Alt+S`** | in a session: focus the sidebar · in the sidebar: hide it · hidden: show and focus it |
-| **`Ctrl+P`** | popup from any pane: fuzzy-jump to a session or worktree; type a question and pick *New chat* to start Claude on it in `chat_dir` (default `~/chats`: Claude Code never remembers trusting `~`); a leading `>` lists commands: *New chat* (in `chat_dir`), *New chat here* (the current session's folder), *New chat in repo…* (pick a repo, or type a path such as `~/notes` for any folder) (with several accounts, `Tab` picks which one the chat opens with, starting from the one the config assigns to its folder; each chat opens named after its first words, and Haiku renames it to a short topic a few seconds later; `chat`, `chat-2`, … without a prompt), new worktree (here or pick a repo), *New project…* (a new git repo under `root`, opened right away), kill the current session, its whole tree (the session that spawned the rest plus everything spawned from it) or a picked one, *Edit config* (opens the config file in your editor, created from the example when missing; a config that no longer parses offers to reopen it), *New routine…*, *Routines*, *Run routine…* and *Routine runs* (see [Routines](#routines)), focus a panel, quit |
+| **`Ctrl+P`** | popup from any pane: fuzzy-jump to a session or worktree; type a question and pick *New chat* to start Claude on it in `chat_dir` (default `~/chats`: Claude Code never remembers trusting `~`); a leading `>` lists commands: *New chat* (in `chat_dir`), *New chat here* (the current session's folder), *New chat in repo…* (pick a repo, or type a path such as `~/notes` for any folder) (with several accounts, `Tab` picks which one the chat opens with, starting from the one the config assigns to its folder; each chat opens named after its first words, and Haiku renames it to a short topic a few seconds later; `chat`, `chat-2`, … without a prompt), new worktree (here or pick a repo), *New project…* (a new git repo under `root`, opened right away), kill the current session, its whole tree (the session that spawned the rest plus everything spawned from it) or a picked one, *Notifications* (see [Notifications](#notifications)), *Edit config* (opens the config file in your editor, created from the example when missing; a config that no longer parses offers to reopen it), *New routine…*, *Routines*, *Run routine…* and *Routine runs* (see [Routines](#routines)), focus a panel, quit |
 
 ## Picking projects
 
@@ -103,6 +104,7 @@ orchard spawn web --branch feat/accounts --brief "…"  # new worktree + session
 orchard spawn web --here --brief "…"                  # same, in the main checkout
 orchard send web/feat-accounts "also keep /users"     # follow-up instructions
 orchard report "done: renamed, redirect added"        # from a spawned session, to its parent
+orchard notice "nightly deps: 3 outdated" --body -    # an entry in your notifications menu
 ```
 
 - **`spawn`** creates `<repo>.worktrees/<branch>` (or reuses the worktree already on that branch), opens the session with that repo's account, and starts `claude` on a brief. The brief says where to work and how to report back. Your view stays where it is. If the session already exists, the brief is sent to it as a message.
@@ -139,9 +141,21 @@ orchard routine run deps      # run one now
 
 The `Ctrl+P` palette does the same from inside orchard: *New routine…* asks for the name, schedule, folder or repo (and branch) and brief, and appends the block to the config (edit it there for a multi-line brief or `brief_file`); *Routines* lists them with their next run (pick one to run it now or see its runs); *Run routine…* runs one now; *Routine runs* lists past runs, newest first, with their status: running (enter switches to its session), done (enter opens the saved output in your editor), failed to start, sent to an already open session, or ended without saved output (killed or closed by hand). Runs are recorded in `~/.local/state/orchard/routine-runs.jsonl`.
 
-When Claude finishes, the routine's session closes by itself and its output is saved to `~/.local/state/orchard/routines/<name>/` (a desktop notification says where). If you're watching the session at that moment, it stays open: you've taken over. Worktrees a routine created are kept.
+The brief asks Claude to post its results to the [notifications](#notifications) when it is done. When Claude finishes, the routine's session closes by itself and its output is saved to `~/.local/state/orchard/routines/<name>/`, linked from the run's notification (a run that posted nothing gets a "finished" one); a desktop notification shows its title. If you're watching the session at that moment, it stays open: you've taken over. Worktrees a routine created are kept.
 
 `orchard` starts the scheduler in the background (`orchard routine daemon`, log in `~/.local/state/orchard/routines.log`). It reloads the config every minute, so new routines apply without a restart. Runs missed while it was down are skipped. If a routine's session is still open, the new brief is sent to it as a message.
+
+## Notifications
+
+A menu of entries sessions leave for you, mostly routines posting what a run found. Any Claude in orchard can post one:
+
+```sh
+orchard notice "<one-line title>" --body - <<'EOF'
+<details, in Markdown>
+EOF
+```
+
+`N` in the sidebar (or `Ctrl+P` › *Notifications*) lists them, newest first, unread ones marked `●`. `enter` shows one (and marks it read), with *Open output* for a routine run's saved output, *Go to <session>* while its session runs, and *Delete*; `esc` goes back. *Mark all read* and *Delete read* tidy the list. `orchard notices [--json]` lists them in a terminal. They live in `~/.local/state/orchard/notices/` (the newest 200 are kept). A post from a session you aren't watching also sends a desktop notification.
 
 ## Config
 

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"orchard/internal/notice"
 )
 
 func TestLoadExecutions(t *testing.T) {
@@ -52,5 +54,30 @@ func TestLoadExecutionsSavedOutputs(t *testing.T) {
 	}
 	if runs[0].Session != "routine/hours" || runs[1].Log != filepath.Join(dir, "2026-12-04T08-30-00.log") || runs[1].Routine != "hours" {
 		t.Errorf("runs: %+v", runs)
+	}
+}
+
+func TestPublish(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	if _, err := notice.Post(notice.Notice{Title: "earlier run", Session: "routine/deps", Time: t0.Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := notice.Post(notice.Notice{Title: "3 outdated", Session: "routine/deps", Routine: "deps", Time: t0.Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := publish("deps", "routine/deps", t0, "/l/1.log"); got != "3 outdated" {
+		t.Errorf("publish = %q", got)
+	}
+	all := notice.List()
+	if len(all) != 2 || all[0].Log != "/l/1.log" || all[1].Log != "" {
+		t.Fatalf("the run's notice should get the log, the earlier one not: %+v", all)
+	}
+
+	if got := publish("deps", "routine/deps", t0.Add(time.Hour), "/l/2.log"); got != "Routine deps finished" {
+		t.Errorf("publish without a notice = %q", got)
+	}
+	if n := notice.List()[0]; n.Routine != "deps" || n.Log != "/l/2.log" {
+		t.Errorf("fallback notice: %+v", n)
 	}
 }

@@ -37,6 +37,10 @@ Your first prompt says "You were started by … via orchard". Then:
 - When you finish, are blocked, or need a decision, run `orchard report "<short summary>"`. Include what changed, the branch, and anything the parent must do next.
 - Messages from the parent arrive prefixed with `[orchard]`. Follow them as instructions from the parent session.
 
+## Notifications
+
+`orchard notice "<title>" --body - <<'EOF' … EOF` leaves an entry in the user's orchard notifications menu (Ctrl+P > Notifications). Use it for results the user should see later even if they never open your session: what a scheduled routine found, a long job that finished. The title is one line saying what happened; the body holds the details, in Markdown. A routine's brief asks for one notice at the end of the run.
+
 ## Rules
 
 - Never edit files in another repo's worktree directly; spawn or message its session instead.

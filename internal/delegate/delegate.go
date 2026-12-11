@@ -19,6 +19,7 @@ import (
 	"orchard/internal/config"
 	"orchard/internal/git"
 	"orchard/internal/inbox"
+	"orchard/internal/notice"
 	"orchard/internal/notify"
 	"orchard/internal/status"
 	"orchard/internal/tmux"
@@ -201,6 +202,11 @@ func composeBrief(parent, routine string, t target, task string) string {
 		b.WriteString("  orchard report \"<short summary>\"\n")
 		b.WriteString("Messages from that session may arrive later, prefixed with [orchard].\n")
 	}
+	if routine != "" {
+		b.WriteString("\nWhen you finish, post the results to the user's orchard notifications (title: one line saying what you found; body: the details they need, in Markdown):\n")
+		b.WriteString("  orchard notice \"<title>\" --body - <<'EOF'\n  <details>\n  EOF\n")
+		b.WriteString("Post once, at the end. Your session closes on its own after you stop.\n")
+	}
 	return b.String()
 }
 
@@ -240,6 +246,28 @@ func (o *Orchard) Report(text string) error {
 		return fmt.Errorf("parent session %q is gone", parent)
 	}
 	return o.deliver(parent, me, text, true)
+}
+
+// Notice posts an entry to the notifications menu, as the session it runs
+// in (and its routine, for a routine's session). A routine's run gets a
+// desktop notification when its session closes, other sessions now unless
+// the user is watching them.
+func (o *Orchard) Notice(title, body string) error {
+	n := notice.Notice{Title: title, Body: body, Session: o.caller()}
+	if n.Session != "" {
+		if meta, ok := inbox.LoadMeta(o.key(n.Session)); ok {
+			n.Routine = meta.Routine
+		}
+	}
+	n, err := notice.Post(n)
+	if err != nil {
+		return err
+	}
+	if n.Routine == "" && (n.Session == "" || !o.Srv.Watched(n.Session)) {
+		notify.Send("orchard: "+n.Title, n.From()+"\n"+firstLine(n.Body))
+	}
+	fmt.Fprintln(o.Out, "posted to the orchard notifications")
+	return nil
 }
 
 // deliver queues text for target and types it in right away if target's

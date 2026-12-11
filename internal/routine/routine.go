@@ -18,6 +18,7 @@ import (
 	"orchard/internal/config"
 	"orchard/internal/delegate"
 	"orchard/internal/inbox"
+	"orchard/internal/notice"
 	"orchard/internal/notify"
 	"orchard/internal/status"
 	"orchard/internal/tmux"
@@ -299,10 +300,29 @@ func Reap(key, pane string) error {
 	appendEvent(Execution{Routine: meta.Routine, Session: session, End: time.Now(), Log: logPath})
 	status.Remove(key)
 	inbox.Forget(key)
-	body := "Session closed."
-	if logPath != "" {
-		body = "Output saved to " + logPath
-	}
-	notify.Send("orchard: routine "+meta.Routine+" finished", body)
+	title := publish(meta.Routine, session, meta.Created, logPath)
+	notify.Send("orchard: routine "+meta.Routine+" finished", title)
 	return err
+}
+
+// publish links the run's output to the notices its session posted, or
+// posts one saying it finished when Claude posted none. It returns the
+// title of the run's newest notice.
+func publish(name, session string, start time.Time, logPath string) string {
+	posted := notice.BySession(session, start)
+	for _, n := range posted {
+		if logPath != "" {
+			_ = notice.Update(n.ID, func(n *notice.Notice) { n.Log = logPath })
+		}
+	}
+	if len(posted) > 0 {
+		return posted[0].Title
+	}
+	n := notice.Notice{Title: "Routine " + name + " finished", Body: "It posted no results; the output has the whole session.",
+		Session: session, Routine: name, Log: logPath}
+	if logPath == "" {
+		n.Body = "It posted no results, and its output could not be saved."
+	}
+	_, _ = notice.Post(n)
+	return n.Title
 }

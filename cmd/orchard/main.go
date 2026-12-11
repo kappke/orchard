@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"orchard/internal/delegate"
 	"orchard/internal/hooks"
 	"orchard/internal/launch"
+	"orchard/internal/notice"
 	"orchard/internal/routine"
 	"orchard/internal/selfupdate"
 	"orchard/internal/tmux"
@@ -29,6 +31,7 @@ const usage = `orchard — tmux project/worktree sidebar
   orchard palette          Ctrl+P popup: jump to a session or worktree, start a
                            chat, or run a command (">")
   orchard palette changelog  the palette on what the last update pulled
+  orchard palette notices    the palette on the notifications
   orchard install          set up every configured CLAUDE_CONFIG_DIR: status hooks,
                            allow rules for the agent commands, orchard-delegate skill
                            (orchard does this by itself on every start)
@@ -47,7 +50,12 @@ For agents (work across repos by delegating):
                                             same, in the repo's main checkout
   orchard send <session> <text>             message a session (delivered when its Claude is free)
   orchard report <text>                     message the session that spawned this one
-  --brief - / text - reads from stdin; --brief-file <path> reads a file.
+  orchard notice <title> [--body <text>]    post to the notifications menu (routines post
+                                            their results here)
+  --brief - / text - / --body - read from stdin; --brief-file <path> reads a file.
+
+Notifications (Ctrl+P > Notifications, N in the sidebar):
+  orchard notices [--json]  list them, newest first
 
 Routines ([[routines]] in the config: Claude sessions on a cron schedule):
   orchard routine list      schedules, next and last runs
@@ -156,6 +164,28 @@ func run(args []string) error {
 			return err
 		}
 		return agents.Report(text)
+	case "notice":
+		fs := flag.NewFlagSet("notice", flag.ContinueOnError)
+		body := fs.String("body", "", "details (- for stdin)")
+		rest, err := parse(fs, args[1:])
+		if err != nil {
+			return err
+		}
+		if len(rest) == 0 {
+			return fmt.Errorf("usage: orchard notice <title> [--body <text>]")
+		}
+		text, err := readText(*body, "")
+		if err != nil {
+			return err
+		}
+		return agents.Notice(strings.Join(rest, " "), text)
+	case "notices":
+		fs := flag.NewFlagSet("notices", flag.ContinueOnError)
+		asJSON := fs.Bool("json", false, "JSON output")
+		if _, err := parse(fs, args[1:]); err != nil {
+			return err
+		}
+		return listNotices(*asJSON)
 	case "routine", "routines":
 		return routineCmd(cfg, args[1:])
 	case "":
@@ -168,7 +198,7 @@ func run(args []string) error {
 	case "ui":
 		return ui.Run(cfg)
 	case "palette":
-		return ui.RunPalette(cfg, len(args) > 1 && args[1] == "changelog")
+		return ui.RunPalette(cfg, strings.Join(args[1:], " "))
 	case "chat-name":
 		// Started detached by the palette for a new chat.
 		if len(args) != 4 {
@@ -197,6 +227,26 @@ func run(args []string) error {
 	}
 	fmt.Fprint(os.Stderr, usage)
 	return fmt.Errorf("unknown command %q", cmd)
+}
+
+func listNotices(asJSON bool) error {
+	all := notice.List()
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(all)
+	}
+	if len(all) == 0 {
+		fmt.Println("no notifications")
+	}
+	for _, n := range all {
+		mark := " "
+		if !n.Read {
+			mark = "●"
+		}
+		fmt.Printf("%s %s  %s  %s\n", mark, n.Time.Format("2006-01-02 15:04"), n.From(), n.Title)
+	}
+	return nil
 }
 
 func routineCmd(cfg *config.Config, args []string) error {

@@ -12,6 +12,7 @@ import (
 
 	"orchard/internal/config"
 	"orchard/internal/inbox"
+	"orchard/internal/notice"
 	"orchard/internal/status"
 	"orchard/internal/testenv"
 	"orchard/internal/tmux"
@@ -73,6 +74,9 @@ func TestComposeBrief(t *testing.T) {
 	got = composeBrief("", "nightly", target{dir: "/home/u"}, "tidy up")
 	if !strings.Contains(got, `the orchard routine "nightly"`) || !strings.Contains(got, "Working directory: /home/u.") {
 		t.Errorf("routine brief:\n%s", got)
+	}
+	if !strings.Contains(got, `orchard notice "<title>" --body -`) {
+		t.Errorf("routine brief doesn't ask for a notice:\n%s", got)
 	}
 	if strings.Contains(got, "orchard report") {
 		t.Errorf("brief without a parent asks for a report:\n%s", got)
@@ -366,5 +370,24 @@ func TestList(t *testing.T) {
 	e := entries[0]
 	if e.Session != "api" || !e.Main || !e.Running || e.State != status.Waiting || e.Account != "me" || e.Branch != "main" {
 		t.Fatalf("entry = %+v", e)
+	}
+}
+
+func TestNoticeFromRoutineSession(t *testing.T) {
+	f := setup(t)
+	f.Inside(socket, f.Session(socket, "routine/deps", ""))
+	_ = inbox.SaveMeta(key("routine/deps"), inbox.Meta{Routine: "deps"})
+	if err := f.o.Notice("3 outdated", "- lipgloss\n- toml"); err != nil {
+		t.Fatal(err)
+	}
+	all := notice.List()
+	if len(all) != 1 {
+		t.Fatalf("notices = %+v", all)
+	}
+	if n := all[0]; n.Title != "3 outdated" || n.Session != "routine/deps" || n.Routine != "deps" || n.Read {
+		t.Errorf("notice = %+v", n)
+	}
+	if err := f.o.Notice(" ", ""); err == nil {
+		t.Error("posted an empty notice")
 	}
 }

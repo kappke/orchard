@@ -17,6 +17,7 @@ import (
 	"orchard/internal/git"
 	"orchard/internal/inbox"
 	"orchard/internal/launch"
+	"orchard/internal/notice"
 	"orchard/internal/status"
 	"orchard/internal/tmux"
 	"orchard/internal/workspace"
@@ -68,6 +69,7 @@ type (
 		paths    map[string]string // session → its folder
 		parents  map[string]string // spawned session → session that spawned it
 		unread   map[string]int    // session → queued messages
+		notices  int               // unread notifications
 	}
 	spinMsg struct{}
 	doneMsg struct {
@@ -91,6 +93,7 @@ type Model struct {
 	follow   bool // current changed: move the cursors to it once it is listed
 	parents  map[string]string
 	unread   map[string]int
+	notices  int // unread notifications
 	scanned  bool
 	unknown  map[string]bool // sessions seen that match no known worktree
 	focus    string          // row key to select after the next scan
@@ -192,6 +195,7 @@ func (m *Model) snapshot() tea.Cmd {
 		_ = workspace.SaveSnapshot(srv)
 		snap := snapshotMsg{sessions: srv.Sessions(), states: status.ReadAll(), paths: srv.SessionPaths()}
 		snap.parents, snap.unread = loadInbox(srv, snap.sessions)
+		snap.notices = notice.Unread()
 		return snap
 	}
 }
@@ -259,7 +263,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		refresh := m.scanned && m.hasNewUnknown(msg.sessions)
 		m.expandNewSessions(msg.sessions)
 		m.sessions, m.states, m.info.paths = msg.sessions, msg.states, msg.paths
-		m.parents, m.unread = msg.parents, msg.unread
+		m.parents, m.unread, m.notices = msg.parents, msg.unread, msg.notices
 		m.followCurrent()
 		cmds := []tea.Cmd{spin, m.retree()}
 		if refresh {
@@ -507,6 +511,8 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 		return quit()
 	case "?":
 		m.mode = help
+	case "N":
+		return func() tea.Msg { return openPalette(NoticesView) }
 	case "<", ">":
 		return resizeSidebar(k.String() == ">")
 	case "a":
@@ -629,7 +635,7 @@ func (m *Model) sessionKey(k tea.KeyMsg) (tea.Cmd, bool) {
 				m.mode, m.target, m.input = renameSession, r.session, r.session
 			}
 		}
-	case "q", "ctrl+c", "Q", "?", "<", ">", "alt+up", "alt+down", "r", "n", "1", "2", "3", "4":
+	case "q", "ctrl+c", "Q", "?", "<", ">", "alt+up", "alt+down", "r", "n", "N", "1", "2", "3", "4":
 		return nil, false
 	}
 	m.sessCursor = min(max(m.sessCursor, 0), max(len(order)-1, 0))
@@ -1340,6 +1346,7 @@ a      show all (tree) / picked
 /      filter   esc clear
 < / >  narrower / wider
 r      rescan
+N      notifications (routine results)
 q / Q  quit orchard (sessions keep running)
 Ctrl+P jump / new chat / > commands
 Alt+B  focus / hide sidebar
@@ -1706,9 +1713,12 @@ func (m *Model) footer() string {
 	case filtering:
 		return truncate("/"+m.filter+"█ "+dimStyle.Render("enter keep · esc clear"), m.width)
 	}
-	hint := "? keys"
-	msg := truncate(m.msg, m.width-len(hint)-1)
-	return fill(dimStyle.Render(msg), dimStyle.Render(hint), m.width, noCursor)
+	hint := dimStyle.Render("? keys")
+	if m.notices > 0 {
+		hint = primaryStyle.Render(fmt.Sprintf("N %d new", m.notices)) + dimStyle.Render(" · ? keys")
+	}
+	msg := truncate(m.msg, m.width-lipgloss.Width(hint)-1)
+	return fill(dimStyle.Render(msg), hint, m.width, noCursor)
 }
 
 func truncate(s string, n int) string {

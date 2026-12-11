@@ -28,6 +28,7 @@ var allowRules = []string{
 	"Bash(orchard spawn:*)",
 	"Bash(orchard send:*)",
 	"Bash(orchard report:*)",
+	"Bash(orchard notice:*)",
 }
 
 type event struct {

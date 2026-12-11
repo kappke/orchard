@@ -15,6 +15,7 @@ import (
 	"orchard/internal/config"
 	"orchard/internal/git"
 	"orchard/internal/launch"
+	"orchard/internal/notice"
 	"orchard/internal/routine"
 	"orchard/internal/selfupdate"
 	"orchard/internal/status"
@@ -37,6 +38,7 @@ type Palette struct {
 	current  string
 
 	executions []routine.Execution // past routine runs, newest first
+	notices    []notice.Notice
 
 	query          string
 	cursor, offset int
@@ -58,6 +60,7 @@ type Palette struct {
 	sub      []paletteItem
 	subLabel string
 	subTyped func(query string) (paletteItem, bool) // extra row made from the query
+	subBack  func() tea.Cmd                         // what esc goes back to, when not the commands
 
 	// The chat being started: the message prompt for it is open, or the
 	// "Ask Claude" row is in the list. Tab cycles its account, which
@@ -66,7 +69,7 @@ type Palette struct {
 	account string
 
 	updating bool // "Update orchard" is running; enter backgrounds it
-	subOnly  bool // opened on a sub-list (the changelog): esc closes
+	subOnly  bool // opened on a sub-list (the changelog, notifications): esc closes
 	spin     int
 }
 
@@ -99,15 +102,28 @@ type paletteSnapshot struct {
 	current  string
 
 	executions []routine.Execution
+	notices    []notice.Notice
 }
 
-// RunPalette runs the palette; with changelog it opens on what the last
-// update pulled.
-func RunPalette(cfg *config.Config, changelog bool) error {
+// Palette views RunPalette can open on instead of the default list.
+const (
+	ChangelogView = "changelog" // what the last update pulled
+	NoticesView   = "notices"   // the notifications
+)
+
+// RunPalette runs the palette, on view when it names one.
+func RunPalette(cfg *config.Config, view string) error {
 	p := &Palette{cfg: cfg, srv: tmux.Server{Socket: cfg.Socket}, sessions: map[string]bool{}, hover: -1}
-	if changelog {
+	switch view {
+	case ChangelogView:
 		p.showChangelog(selfupdate.Load().Commits)
 		p.subOnly = true
+	case NoticesView:
+		p.showNotices()
+		p.subOnly = true
+	case "":
+	default:
+		return fmt.Errorf("no palette view %q", view)
 	}
 	_, err := tea.NewProgram(p, tea.WithAltScreen(), tea.WithMouseAllMotion()).Run()
 	return err
@@ -118,7 +134,7 @@ func (p *Palette) Init() tea.Cmd {
 	return tea.Batch(
 		func() tea.Msg {
 			snap := paletteSnapshot{sessions: srv.Sessions(), states: status.ReadAll(), paths: srv.SessionPaths(),
-				executions: routine.LoadExecutions()}
+				executions: routine.LoadExecutions(), notices: notice.List()}
 			snap.parents, _ = loadInbox(srv, snap.sessions)
 			if tty := innerClient(); tty != "" {
 				snap.current = srv.ClientSession(tty)
@@ -135,7 +151,7 @@ func (p *Palette) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		p.width, p.height = msg.Width, msg.Height
 	case paletteSnapshot:
 		p.sessions, p.states, p.paths, p.current = msg.sessions, msg.states, msg.paths, msg.current
-		p.parents, p.executions = msg.parents, msg.executions
+		p.parents, p.executions, p.notices = msg.parents, msg.executions, msg.notices
 	case reposMsg:
 		p.repos = msg
 	case configErrMsg:
@@ -227,6 +243,10 @@ func (p *Palette) key(k tea.KeyMsg) tea.Cmd {
 	// The popup also receives the Ctrl+P that opened it, so it can't close
 	// the palette.
 	case "esc":
+		if back := p.subBack; back != nil {
+			p.subBack = nil
+			return back()
+		}
 		if p.sub != nil && !p.subOnly {
 			p.sub, p.subTyped, p.query, p.cursor = nil, nil, ">", 0
 			return nil
@@ -459,6 +479,7 @@ func (p *Palette) commands() []paletteItem {
 	for i := range items {
 		items[i].pinned = true
 	}
+	items = append(items, p.noticesCommand())
 	items = append(items, create("New chat", func() tea.Cmd { return chatIn(p.cfg.ChatDir) }))
 	if dir := p.paths[p.current]; dir != "" {
 		items = append(items, create("New chat here ("+tildePath(dir)+")", func() tea.Cmd { return chatIn(dir) }))
@@ -552,7 +573,7 @@ func (p *Palette) pick(label string, items []paletteItem) tea.Cmd {
 			return act()
 		}
 	}
-	p.sub, p.subLabel, p.subTyped, p.query, p.cursor = items, label, nil, "", 0
+	p.sub, p.subLabel, p.subTyped, p.subBack, p.query, p.cursor = items, label, nil, nil, "", 0
 	return nil
 }
 
