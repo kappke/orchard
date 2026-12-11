@@ -191,10 +191,25 @@ func TestPaletteNewProject(t *testing.T) {
 
 func TestPaletteChangelog(t *testing.T) {
 	p := &Palette{cfg: &config.Config{}, sessions: map[string]bool{}, subOnly: true}
-	p.showChangelog([]selfupdate.Commit{{Hash: "cfe89ca", Subject: "New project"}, {Hash: "328722e", Subject: "Reap"}})
+	now := time.Now()
+	p.showChangelog([]selfupdate.Commit{
+		{Hash: "cfe89ca", Subject: "New project", Time: now},
+		{Hash: "4a1b2c3", Subject: "Ports", Time: now},
+		{Hash: "328722e", Subject: "Reap", Time: now.AddDate(0, 0, -1)},
+	})
 	items := p.items()
-	if p.subLabel != "orchard: 2 new commits" || len(items) != 2 || items[0].name != "New project" || items[0].detail != "cfe89ca" {
+	if p.subLabel != "orchard: 3 new commits" || len(items) != 3 || items[0].name != "New project" || !strings.HasPrefix(items[0].hint, "cfe89ca") {
 		t.Fatalf("label %q items %+v", p.subLabel, items)
+	}
+	if items[0].section != "Today" || items[1].section != "" || items[2].section != "Yesterday" {
+		t.Errorf("day headers: %q %q %q", items[0].section, items[1].section, items[2].section)
+	}
+	p.key(tea.KeyMsg{Type: tea.KeyEnter})
+	if p.subLabel != "New project" || p.subBack == nil {
+		t.Fatalf("enter didn't open the commit: label %q", p.subLabel)
+	}
+	if cmd := p.key(tea.KeyMsg{Type: tea.KeyEsc}); cmd != nil || p.subLabel != "orchard: 3 new commits" {
+		t.Fatalf("esc on a commit didn't go back to the list: label %q", p.subLabel)
 	}
 	if cmd := p.key(tea.KeyMsg{Type: tea.KeyEsc}); cmd == nil {
 		t.Error("esc on the changelog popup didn't close it")

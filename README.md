@@ -34,7 +34,7 @@ go build -o ~/.local/bin/orchard ./cmd/orchard
 orchard                      # from a plain terminal (not inside tmux)
 ```
 
-`orchard update` (or "Update orchard" in the `C-p` palette) pulls the clone it was built from, rebuilds it in place of the running binary and restarts the sidebar on it (`orchard update <dir>` when the binary was built with `-trimpath`). Then it lists the commits it pulled in a popup; "What's new in orchard" in the palette shows them again.
+`orchard update` (or "Update orchard" in the `C-p` palette) pulls the clone it was built from, rebuilds it in place of the running binary and restarts the sidebar on it (`orchard update <dir>` when the binary was built with `-trimpath`). Then it lists the commits it pulled in a popup, grouped by day. "Orchard changelog" in the palette lists the clone's history the same way (the last 300 commits), marking the ones the last update pulled as new; `enter` on a commit shows its whole message.
 
 On every start, `orchard` sets up every account dir from the config, plus `$CLAUDE_CONFIG_DIR` when it's set (writing only what is missing or points at another binary; `orchard install` does the same by hand):
 - status hooks in `settings.json` (backed up to `settings.json.orchard.bak` before each change)

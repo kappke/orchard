@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -38,8 +39,9 @@ type State struct {
 }
 
 type Commit struct {
-	Hash    string `json:"hash"`
-	Subject string `json:"subject"`
+	Hash    string    `json:"hash"`
+	Subject string    `json:"subject"`
+	Time    time.Time `json:"time,omitzero"` // committer date; zero in states from before it was kept
 }
 
 func statePath() string { return filepath.Join(config.StateDir(), "update.json") }
@@ -102,7 +104,8 @@ func Run(dir string, w io.Writer) error {
 	return err
 }
 
-func run(dir string, w io.Writer) (string, []Commit, error) {
+// CloneDir is the clone this binary was built from, or dir when given.
+func CloneDir(dir string) (string, error) {
 	if dir == "" {
 		// This file's compile-time path, which a -trimpath build doesn't keep.
 		if _, file, _, ok := runtime.Caller(0); ok && filepath.IsAbs(file) {
@@ -110,10 +113,18 @@ func run(dir string, w io.Writer) (string, []Commit, error) {
 		}
 	}
 	if dir == "" {
-		return "", nil, errors.New("can't tell where orchard was cloned: run `orchard update <clone dir>`")
+		return "", errors.New("can't tell where orchard was cloned: run `orchard update <clone dir>`")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "cmd", "orchard")); err != nil {
-		return "", nil, fmt.Errorf("%s is not an orchard clone: run `orchard update <clone dir>`", dir)
+		return "", fmt.Errorf("%s is not an orchard clone: run `orchard update <clone dir>`", dir)
+	}
+	return dir, nil
+}
+
+func run(dir string, w io.Writer) (string, []Commit, error) {
+	dir, err := CloneDir(dir)
+	if err != nil {
+		return "", nil, err
 	}
 	out, err := target()
 	if err != nil {
@@ -137,16 +148,46 @@ func head(dir string) string {
 
 // pulled lists the commits after before, newest first.
 func pulled(dir, before string) []Commit {
-	out, _ := exec.Command("git", "-C", dir, "log", "--format=%h%x09%s", before+"..HEAD").Output()
-	return parseLog(string(out))
+	commits, _ := gitLog(dir, before+"..HEAD")
+	return commits
 }
 
+// History is the clone's last n commits, newest first.
+func History(n int) ([]Commit, error) {
+	dir, err := CloneDir("")
+	if err != nil {
+		return nil, err
+	}
+	return gitLog(dir, "-n", strconv.Itoa(n), "HEAD")
+}
+
+// Message is a commit's whole message.
+func Message(hash string) (string, error) {
+	dir, err := CloneDir("")
+	if err != nil {
+		return "", err
+	}
+	out, err := exec.Command("git", "-C", dir, "show", "-s", "--format=%B", hash).Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+func gitLog(dir string, args ...string) ([]Commit, error) {
+	args = append([]string{"-C", dir, "log", "--format=%h%x09%ct%x09%s"}, args...)
+	out, err := exec.Command("git", args...).Output()
+	return parseLog(string(out)), err
+}
+
+// parseLog reads `git log --format=%h%x09%ct%x09%s`.
 func parseLog(out string) []Commit {
 	var commits []Commit
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		if hash, subject, ok := strings.Cut(line, "\t"); ok {
-			commits = append(commits, Commit{Hash: hash, Subject: subject})
+		hash, rest, ok := strings.Cut(line, "\t")
+		unix, subject, ok2 := strings.Cut(rest, "\t")
+		secs, err := strconv.ParseInt(unix, 10, 64)
+		if !ok || !ok2 || err != nil {
+			continue
 		}
+		commits = append(commits, Commit{Hash: hash, Subject: subject, Time: time.Unix(secs, 0)})
 	}
 	return commits
 }

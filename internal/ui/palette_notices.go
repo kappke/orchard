@@ -105,7 +105,7 @@ func (p *Palette) showNotice(n notice.Notice) tea.Cmd {
 
 // noticeTime is a short time: the hour today, else the day too.
 func noticeTime(t, now time.Time) string {
-	if y, m, d := t.Date(); y == now.Year() && m == now.Month() && d == now.Day() {
+	if sameDay(t, now) {
 		return t.Format("15:04")
 	}
 	return t.Format("Mon 01-02 15:04")
