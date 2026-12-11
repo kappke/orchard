@@ -58,6 +58,24 @@ confirm_default_yes = false  # true: enter answers yes to confirmations (kill se
 # dir = "~/notes"
 # brief_file = "~/notes/morning.md"
 
+# Agents: named Claude roles, each with its chat session agent/<name> always
+# open in the sidebar's [2] Agents panel (in `dir`, default chat_dir).
+# `prompt` (or the file `prompt_file`) is appended to Claude's system prompt
+# there and in every task sent to the agent. Tell a Claude "send it to the reviewer" and it runs
+# `orchard spawn --agent reviewer --brief "..."`: a session
+# agent/reviewer/<your session>, nested under the chat, working in your
+# folder (with <repo> --branch/--here, in that repo), replying to you.
+# `orchard agents` lists them. A routine runs as one with `agent = "<name>"`.
+# [[agents]]
+# name = "reviewer"
+# description = "reviews the current branch's changes"
+# model = "opus"             # optional: claude --model
+# account = "work"           # optional: default, the account of `dir`
+# prompt = """
+# You are a code reviewer. Review the diff against the default branch for
+# bugs and risky changes. Do not edit files; report your findings.
+# """
+
 # Claude accounts. Each session gets CLAUDE_CONFIG_DIR from the first account
 # (alphabetical) whose `repos` glob matches the repo path; otherwise the
 # default. `*` stays inside one folder, `**` crosses folders. Without any

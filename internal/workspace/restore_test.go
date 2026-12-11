@@ -21,6 +21,7 @@ func TestSnapshotRestore(t *testing.T) {
 	workDir := filepath.Join(e.Home, ".claude-work")
 	cfg := &config.Config{
 		Windows:        []config.Window{{Name: "ai", Cmd: "claude"}, {Name: "term"}},
+		Agents:         []config.Agent{{Name: "reviewer", Prompt: "You review code."}},
 		DefaultAccount: "me",
 		Accounts: map[string]config.Account{
 			"me":   {Dir: filepath.Join(e.Home, ".claude")},
@@ -45,7 +46,7 @@ func TestSnapshotRestore(t *testing.T) {
 	_ = status.Save(status.Key("work", "api"), status.State{State: status.Idle, Claude: "c-api"})
 	_ = status.Save(status.Key("work", "child"), status.State{State: status.Idle, Claude: "c-child", Config: "/cfg/work"})
 	_ = status.Save(status.Key("work", "kiosk"), status.State{State: status.Idle, Claude: "c-kiosk"})
-	_ = inbox.SaveMeta(status.Key("work", "child"), inbox.Meta{Parent: status.Key("work", "api"), Branch: "feat"})
+	_ = inbox.SaveMeta(status.Key("work", "child"), inbox.Meta{Parent: status.Key("work", "api"), Branch: "feat", Agent: "reviewer"})
 	_ = inbox.SaveMeta(status.Key("work", "nightly"), inbox.Meta{Routine: "nightly"})
 	if err := SaveSnapshot(srv); err != nil {
 		t.Fatal(err)
@@ -69,7 +70,7 @@ func TestSnapshotRestore(t *testing.T) {
 		t.Fatalf("restored %q", got)
 	}
 	testenv.WaitFor(t, 5*time.Second, "the Claudes to resume", func() bool { return len(e.ClaudeRuns()) == 3 })
-	if got := strings.Join(e.ClaudeRuns(), " | "); !strings.Contains(got, "--resume c-api") || !strings.Contains(got, "--resume c-child") {
+	if got := strings.Join(e.ClaudeRuns(), " | "); !strings.Contains(got, "--resume c-api") || !strings.Contains(got, "--resume c-child --append-system-prompt You review code.") {
 		t.Fatalf("claude runs = %q", got)
 	}
 	env, _ := srv.Output("show-environment", "-t", "=child", "CLAUDE_CONFIG_DIR")
@@ -82,7 +83,7 @@ func TestSnapshotRestore(t *testing.T) {
 	if _, err := srv.Output("show-environment", "-t", "=api", "CLAUDE_CONFIG_DIR"); err == nil {
 		t.Error("api got CLAUDE_CONFIG_DIR for the default account")
 	}
-	if m, _ := inbox.LoadMeta(status.Key("work", "child")); m.Parent != "work/api" || m.Branch != "feat" {
+	if m, _ := inbox.LoadMeta(status.Key("work", "child")); m.Parent != "work/api" || m.Branch != "feat" || m.Agent != "reviewer" {
 		t.Errorf("child meta = %+v", m)
 	}
 	if again, _ := Restore(cfg, srv); len(again) != 0 {

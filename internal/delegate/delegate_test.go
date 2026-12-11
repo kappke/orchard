@@ -59,7 +59,7 @@ func key(session string) string { return status.Key(socket, session) }
 
 func TestComposeBrief(t *testing.T) {
 	in := target{dir: "/p/api.worktrees/x", branch: "x"}
-	got := composeBrief("lead", "", in, "  fix the bug \n")
+	got := composeBrief(briefFrom{parent: "lead", requester: "lead"}, in, "  fix the bug \n")
 	for _, want := range []string{
 		`started by the Claude session "lead" via orchard`,
 		"Work only in this repository: /p/api.worktrees/x (branch x)",
@@ -71,7 +71,7 @@ func TestComposeBrief(t *testing.T) {
 		}
 	}
 
-	got = composeBrief("", "nightly", target{dir: "/home/u"}, "tidy up")
+	got = composeBrief(briefFrom{routine: "nightly"}, target{dir: "/home/u"}, "tidy up")
 	if !strings.Contains(got, `the orchard routine "nightly"`) || !strings.Contains(got, "Working directory: /home/u.") {
 		t.Errorf("routine brief:\n%s", got)
 	}
@@ -389,5 +389,63 @@ func TestNoticeFromRoutineSession(t *testing.T) {
 	}
 	if err := f.o.Notice(" ", ""); err == nil {
 		t.Error("posted an empty notice")
+	}
+}
+
+func TestSpawnAgentTask(t *testing.T) {
+	f := setup(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	f.o.Cfg.Agents = []config.Agent{{Name: "reviewer", Prompt: "You review code.\nBe strict.", Model: "opus", Dir: filepath.Join(f.Home, "chats")}}
+	leadPane := f.Session(socket, "lead", "cat")
+	f.Inside(socket, leadPane)
+
+	if _, err := f.o.Spawn(SpawnOpts{Agent: "nope", Brief: "x"}); err == nil || !strings.Contains(err.Error(), "reviewer") {
+		t.Fatalf("unknown agent: %v", err)
+	}
+	if _, err := f.o.Spawn(SpawnOpts{Agent: "reviewer", Brief: "review feat/x"}); err != nil {
+		t.Fatal(err)
+	}
+	const chat, task = "agent/reviewer", "agent/reviewer/lead"
+	sessions := f.srv.Sessions()
+	if !sessions[chat] || !sessions[task] {
+		t.Fatalf("sessions = %v; output:\n%s", sessions, f.out)
+	}
+	paths := f.srv.SessionPaths()
+	if paths[task] != paths["lead"] || paths[chat] != filepath.Join(f.Home, "chats") {
+		t.Errorf("task dir = %q (caller's %q), chat dir = %q", paths[task], paths["lead"], paths[chat])
+	}
+	meta, _ := inbox.LoadMeta(key(task))
+	if meta.Agent != "reviewer" || meta.Parent != key(chat) {
+		t.Fatalf("task meta = %+v", meta)
+	}
+	if meta, _ := inbox.LoadMeta(key(chat)); meta.Agent != "reviewer" {
+		t.Fatalf("chat meta = %+v", meta)
+	}
+	testenv.WaitFor(t, 3*time.Second, "both Claudes to start as the agent", func() bool {
+		runs := f.ClaudeRuns()
+		if len(runs) != 2 {
+			return false
+		}
+		for _, r := range runs {
+			if !strings.Contains(r, "--append-system-prompt You review code.\nBe strict.") || !strings.Contains(r, "--model opus") {
+				return false
+			}
+		}
+		all := strings.Join(runs, "\n")
+		return strings.Contains(all, "review feat/x") && strings.Contains(all, "orchard send lead")
+	})
+
+	// The task replies to the session that asked, which hears about it.
+	taskPane, _ := f.srv.Output("display-message", "-p", "-t", "="+task+":ai", "#{pane_id}")
+	f.Inside(socket, strings.TrimSpace(taskPane))
+	_ = status.Write(key("lead"), status.Working, leadPane)
+	if err := f.o.Send("lead", "looks good"); err != nil {
+		t.Fatal(err)
+	}
+	if msgs := inbox.Take(key("lead")); len(msgs) != 1 || msgs[0].From != task {
+		t.Fatalf("lead inbox = %+v", msgs)
+	}
+	if n := f.Notifications(); len(n) == 0 || !strings.Contains(n[len(n)-1], task) {
+		t.Fatalf("notifications = %v", n)
 	}
 }

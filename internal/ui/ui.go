@@ -43,6 +43,7 @@ const (
 
 const (
 	sessionsPanel = iota
+	agentsPanel
 	reposPanel
 	prPanel
 	portsPanel
@@ -100,14 +101,15 @@ type Model struct {
 	picked   map[string]bool // repo paths shown in the sidebar; empty = all
 	showAll  bool
 
-	panel                  int
-	blurred                bool // the work pane has tmux focus, not the sidebar
-	cursor, offset         int  // repos panel
-	sessCursor, sessOffset int  // sessions panel
-	width, height          int
-	regions                []region // panel boxes as last drawn, for clicks
-	hover                  pointer  // row under the mouse
-	info                   info     // [3] and [4]
+	panel                    int
+	blurred                  bool // the work pane has tmux focus, not the sidebar
+	cursor, offset           int  // repos panel
+	sessCursor, sessOffset   int  // sessions panel
+	agentCursor, agentOffset int  // agents panel
+	width, height            int
+	regions                  []region // panel boxes as last drawn, for clicks
+	hover                    pointer  // row under the mouse
+	info                     info     // [4] and [5]
 
 	mode   mode
 	input  string
@@ -190,8 +192,10 @@ func (m *Model) scan() tea.Cmd {
 }
 
 func (m *Model) snapshot() tea.Cmd {
-	srv := m.srv
+	srv, cfg := m.srv, m.cfg
 	return func() tea.Msg {
+		// An agent's chat stays listed: killed, it comes back fresh.
+		_ = workspace.EnsureAgents(cfg, srv)
 		_ = workspace.SaveSnapshot(srv)
 		snap := snapshotMsg{sessions: srv.Sessions(), states: status.ReadAll(), paths: srv.SessionPaths()}
 		snap.parents, snap.unread = loadInbox(srv, snap.sessions)
@@ -328,12 +332,13 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 	if panel >= prPanel {
 		return m.infoClick(panel, m.panelOffset(panel)+row)
 	}
-	if panel == sessionsPanel {
-		i := m.sessOffset + row
-		if i >= len(m.sessionOrder()) {
+	if panel == sessionsPanel || panel == agentsPanel {
+		order, cursor, offset := m.sessionList(panel)
+		i := *offset + row
+		if i >= len(order) {
 			return nil
 		}
-		m.sessCursor = i
+		*cursor = i
 		return m.key(tea.KeyMsg{Type: tea.KeyEnter})
 	}
 	rows := m.rows()
@@ -352,6 +357,8 @@ func (m *Model) panelOffset(panel int) int {
 	switch panel {
 	case sessionsPanel:
 		return m.sessOffset
+	case agentsPanel:
+		return m.agentOffset
 	case reposPanel:
 		return m.offset
 	}
@@ -487,7 +494,7 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 	}
 
 	switch m.panel {
-	case sessionsPanel:
+	case sessionsPanel, agentsPanel:
 		if cmd, handled := m.sessionKey(k); handled {
 			return cmd
 		}
@@ -502,10 +509,14 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 	case "1":
 		m.panel = sessionsPanel
 	case "2":
-		m.panel = reposPanel
+		if len(m.cfg.Agents) > 0 {
+			m.panel = agentsPanel
+		}
 	case "3":
-		m.panel = prPanel
+		m.panel = reposPanel
 	case "4":
+		m.panel = prPanel
+	case "5":
 		m.panel = portsPanel
 	case "q", "Q", "ctrl+c":
 		return quit()
@@ -601,44 +612,60 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
-// sessionKey handles keys while the sessions panel is focused. Keys it
-// doesn't handle fall through to the global bindings; repo-only keys are
-// swallowed.
+// sessionKey handles keys while the sessions or agents panel is focused.
+// Keys it doesn't handle fall through to the global bindings; repo-only
+// keys are swallowed.
 func (m *Model) sessionKey(k tea.KeyMsg) (tea.Cmd, bool) {
-	order := m.sessionOrder()
+	order, cursor, _ := m.sessionList(m.panel)
+	selected := func() (row, bool) {
+		if *cursor < 0 || *cursor >= len(order) {
+			return row{}, false
+		}
+		return order[*cursor], true
+	}
 	switch k.String() {
 	case "j", "down":
-		m.sessCursor++
+		*cursor++
 	case "k", "up":
-		m.sessCursor--
+		*cursor--
 	case "g", "home":
-		m.sessCursor = 0
+		*cursor = 0
 	case "G", "end":
-		m.sessCursor = len(order) - 1
+		*cursor = len(order) - 1
 	case "enter":
-		if r, ok := m.selectedSession(order); ok {
+		if r, ok := selected(); ok {
+			if a, ok := m.agentOf(r.session); ok {
+				return m.openAgent(a), true
+			}
 			if r.session != "" {
 				return m.switchTo(r.session), true
 			}
 			return m.open(m.repos[r.repo], m.repos[r.repo].Worktrees[r.wt]), true
 		}
 	case "x":
-		if r, ok := m.selectedSession(order); ok {
+		if r, ok := selected(); ok {
 			name := m.sessionNameOf(r)
-			m.confirm("kill "+name+"?", func() tea.Cmd { return m.kill(name) })
+			question := "kill " + name + "?"
+			if _, ok := m.agentOf(name); ok {
+				question = "restart " + name + " with a fresh chat?"
+			}
+			m.confirm(question, func() tea.Cmd { return m.kill(name) })
 		}
 	case "R":
-		if r, ok := m.selectedSession(order); ok {
-			if r.session == "" {
+		if r, ok := selected(); ok {
+			switch {
+			case r.session == "":
 				m.msg = "only sessions outside repos can be renamed"
-			} else {
+			case m.panel == agentsPanel:
+				m.msg = "agent sessions are named by orchard"
+			default:
 				m.mode, m.target, m.input = renameSession, r.session, r.session
 			}
 		}
-	case "q", "ctrl+c", "Q", "?", "<", ">", "alt+up", "alt+down", "r", "n", "N", "1", "2", "3", "4":
+	case "q", "ctrl+c", "Q", "?", "<", ">", "alt+up", "alt+down", "r", "n", "N", "1", "2", "3", "4", "5":
 		return nil, false
 	}
-	m.sessCursor = min(max(m.sessCursor, 0), max(len(order)-1, 0))
+	*cursor = min(max(*cursor, 0), max(len(order)-1, 0))
 	return nil, true
 }
 
@@ -647,6 +674,79 @@ func (m *Model) selectedSession(order []row) (row, bool) {
 		return row{}, false
 	}
 	return order[m.sessCursor], true
+}
+
+// sessionList is what the sessions or agents panel lists, and its cursor
+// and scroll offset.
+func (m *Model) sessionList(panel int) (order []row, cursor, offset *int) {
+	if panel == agentsPanel {
+		return m.agentOrder(), &m.agentCursor, &m.agentOffset
+	}
+	return m.sessionOrder(), &m.sessCursor, &m.sessOffset
+}
+
+// agentOf is the configured agent whose chat session is name.
+func (m *Model) agentOf(name string) (config.Agent, bool) {
+	for _, a := range m.cfg.Agents {
+		if workspace.AgentSession(a.Name) == name {
+			return a, true
+		}
+	}
+	return config.Agent{}, false
+}
+
+// openAgent shows agent's chat, starting it first when it isn't running.
+func (m *Model) openAgent(a config.Agent) tea.Cmd {
+	cfg, srv := m.cfg, m.srv
+	return func() tea.Msg {
+		name, err := workspace.EnsureAgent(cfg, srv, a)
+		if err != nil {
+			return doneMsg{err: err}
+		}
+		return switchWork(srv, name)
+	}
+}
+
+// inAgentTree reports whether name is an agent's chat or descends from one:
+// those are listed in [2] Agents, not [1] Sessions.
+func (m *Model) inAgentTree(name string) bool {
+	for i := 0; i < 32 && name != ""; i++ {
+		if _, ok := m.agentOf(name); ok {
+			return true
+		}
+		name = m.parents[name]
+	}
+	return false
+}
+
+// agentOrder lists the agents' chats in config order (running or not),
+// each with the sessions descending from it nested under it.
+func (m *Model) agentOrder() []row {
+	var order []row
+	for _, a := range m.cfg.Agents {
+		order = append(order, row{repo: -1, wt: -1, session: workspace.AgentSession(a.Name)})
+	}
+	for _, r := range m.runningSessions() {
+		name := m.sessionNameOf(r)
+		if _, chat := m.agentOf(name); !chat && m.inAgentTree(name) {
+			order = append(order, r)
+		}
+	}
+	return nestSessions(order, m.sessionNameOf, m.parents)
+}
+
+// agentLabel is how [2] Agents names a session: an agent's chat by the
+// agent's name, its tasks without the agent/<name>/ prefix.
+func (m *Model) agentLabel(name string) string {
+	if a, ok := m.agentOf(name); ok {
+		return a.Name
+	}
+	for _, a := range m.cfg.Agents {
+		if rest, ok := strings.CutPrefix(name, workspace.AgentSession(a.Name)+"/"); ok {
+			return rest
+		}
+	}
+	return name
 }
 
 func (m *Model) promptKey(k tea.KeyMsg, submit func(string) tea.Cmd) tea.Cmd {
@@ -728,7 +828,7 @@ func existingDir(input string) (string, error) {
 func (m *Model) newSession(dir, name string) tea.Cmd {
 	name = tmux.SanitizeName(name)
 	if m.knownSessions()[name] && !m.sessions[name] {
-		m.msg = "error: " + name + " is a repo session name; open it from [2] Repos"
+		m.msg = "error: " + name + " is a repo session name; open it from [3] Repos"
 		return nil
 	}
 	m.panel = sessionsPanel
@@ -828,8 +928,20 @@ func (m *Model) deleteWorktree(repo git.Repo, wt git.Worktree) tea.Cmd {
 
 // sessionOrder lists running sessions in sidebar order, including those
 // inside collapsed repos and folders, then sessions outside any repo by
-// name, with spawned ones nested under their parent.
+// name, with spawned ones nested under their parent. Agents' sessions are
+// left to agentOrder.
 func (m *Model) sessionOrder() []row {
+	var order []row
+	for _, r := range m.runningSessions() {
+		if !m.inAgentTree(m.sessionNameOf(r)) {
+			order = append(order, r)
+		}
+	}
+	return nestSessions(order, m.sessionNameOf, m.parents)
+}
+
+// runningSessions is every running session, repo sessions first, unnested.
+func (m *Model) runningSessions() []row {
 	var order []row
 	seen := map[int]bool{}
 	for _, r := range m.allRows() {
@@ -855,7 +967,7 @@ func (m *Model) sessionOrder() []row {
 			order = append(order, row{repo: -1, wt: -1, session: name})
 		}
 	}
-	return nestSessions(order, m.sessionNameOf, m.parents)
+	return order
 }
 
 func (m *Model) sessionNameOf(r row) string {
@@ -926,7 +1038,12 @@ func (m *Model) allRows() []row {
 // cycle switches the work pane to the next (or previous) running session
 // without moving focus, and follows it with the cursor.
 func (m *Model) cycle(forward bool) tea.Cmd {
-	order := m.sessionOrder()
+	var order []row
+	for _, r := range append(m.sessionOrder(), m.agentOrder()...) {
+		if m.sessions[m.sessionNameOf(r)] {
+			order = append(order, r)
+		}
+	}
 	if len(order) == 0 {
 		return nil
 	}
@@ -947,9 +1064,9 @@ func (m *Model) cycle(forward bool) tea.Cmd {
 		i = (i - 1 + len(order)) % len(order)
 	}
 	target := order[i]
-	m.sessCursor = i
 	name := m.sessionNameOf(target)
-	m.current = name
+	m.current, m.follow = name, true
+	m.followCurrent()
 	if target.session == "" {
 		repo := m.repos[target.repo]
 		m.expanded[repo.Path] = true
@@ -1222,9 +1339,12 @@ func (m *Model) followCurrent() {
 		return
 	}
 	found := false
-	for i, r := range m.sessionOrder() {
-		if m.sessionNameOf(r) == m.current {
-			m.sessCursor, found = i, true
+	for _, panel := range []int{sessionsPanel, agentsPanel} {
+		order, cursor, _ := m.sessionList(panel)
+		for i, r := range order {
+			if m.sessionNameOf(r) == m.current {
+				*cursor, found = i, true
+			}
 		}
 	}
 	for i, r := range m.rows() {
@@ -1328,8 +1448,8 @@ const (
 	folderOpen   = "\uf07c"
 )
 
-const helpText = `1 - 4  sessions / repos /
-       PRs / ports panel
+const helpText = `1 - 5  sessions / agents / repos
+       / PRs / ports panel
 enter  open session, PR or port
        (r in PRs: refresh)
 j / k  move
@@ -1339,6 +1459,7 @@ n      new session in any folder
 R      rename session (outside repos)
 x      kill session, or delete
        a worktree with no session
+       (on an agent: a fresh chat)
 Alt+↑↓ previous / next session
 s      pick / unpick repo
        (on a folder: all in it)
@@ -1384,24 +1505,29 @@ func (m *Model) View() string {
 		return box("Keys", lines, m.width, avail, !m.blurred, len(lines), 0) + "\n" + m.footer()
 	}
 
-	order := m.sessionOrder()
+	order, agents := m.sessionOrder(), m.agentOrder()
 	m.sessCursor = min(max(m.sessCursor, 0), max(len(order)-1, 0))
+	m.agentCursor = min(max(m.agentCursor, 0), max(len(agents)-1, 0))
 	prs, portList := m.prItems(), m.portItems()
 
-	// PRs and ports take what they list, up to a quarter each; sessions up
-	// to two thirds of the rest (a third hid sessions whenever the current
-	// tree had many PRs or ports); repos fill what is left.
-	var heights [4]int
+	// Agents, PRs and ports take what they list, up to a quarter each (no
+	// agents configured, no panel); sessions up to two thirds of the rest (a
+	// third hid sessions whenever the current tree had many PRs or ports);
+	// repos fill what is left.
+	var heights [5]int
 	most := max(avail/4, 3)
+	if len(agents) > 0 {
+		heights[agentsPanel] = min(len(agents)+2, most)
+	}
 	heights[prPanel] = min(len(prs)+2, most)
 	heights[portsPanel] = min(len(portList)+2, most)
-	rest := avail - heights[prPanel] - heights[portsPanel]
+	rest := avail - heights[agentsPanel] - heights[prPanel] - heights[portsPanel]
 	sessRows := min(max(len(order), 1), max((rest-4)*2/3, 1))
 	heights[sessionsPanel] = sessRows + 2
 	heights[reposPanel] = rest - sessRows - 2
 	if heights[reposPanel] < 3 {
 		// Too short for all: show only the focused panel.
-		heights = [4]int{}
+		heights = [5]int{}
 		heights[m.panel] = avail
 	}
 
@@ -1414,13 +1540,15 @@ func (m *Model) View() string {
 	for _, r := range m.regions {
 		switch r.panel {
 		case sessionsPanel:
-			panels = append(panels, m.sessionsBox(order, r.height))
+			panels = append(panels, m.sessionsBox(sessionsPanel, "[1]─Sessions", order, r.height))
+		case agentsPanel:
+			panels = append(panels, m.sessionsBox(agentsPanel, "[2]─Agents", agents, r.height))
 		case reposPanel:
 			panels = append(panels, m.reposBox(r.height))
 		case prPanel:
-			panels = append(panels, m.infoBox(prPanel, "[3]─Pull requests", prs, r.height))
+			panels = append(panels, m.infoBox(prPanel, "[4]─Pull requests", prs, r.height))
 		case portsPanel:
-			panels = append(panels, m.infoBox(portsPanel, "[4]─Ports", portList, r.height))
+			panels = append(panels, m.infoBox(portsPanel, "[5]─Ports", portList, r.height))
 		}
 	}
 	last := m.regions[len(m.regions)-1].panel
@@ -1428,18 +1556,25 @@ func (m *Model) View() string {
 	return strings.Join(panels, "\n") + "\n" + m.footer()
 }
 
-func (m *Model) sessionsBox(order []row, height int) string {
+// sessionsBox draws [1] Sessions or [2] Agents.
+func (m *Model) sessionsBox(panel int, title string, order []row, height int) string {
+	_, cursor, offset := m.sessionList(panel)
 	h, w := max(height-2, 0), m.width-2
-	m.sessOffset = scroll(m.sessCursor, m.sessOffset, len(order), h)
+	*offset = scroll(*cursor, *offset, len(order), h)
+	focused := m.panel == panel && !m.blurred
 	var lines []string
 	if len(order) == 0 {
 		lines = append(lines, dimStyle.Render(truncate("no sessions", w)))
 	}
-	for i := m.sessOffset; i < len(order) && i < m.sessOffset+h; i++ {
-		lines = append(lines, m.renderSession(order[i], rowLook(i == m.sessCursor, m.panel == sessionsPanel && !m.blurred, m.hover == pointer{sessionsPanel, i}), w))
+	for i := *offset; i < len(order) && i < *offset+h; i++ {
+		name := m.sessionNameOf(order[i])
+		label := name
+		if panel == agentsPanel {
+			label = m.agentLabel(name)
+		}
+		lines = append(lines, m.renderSession(order[i], label, rowLook(i == *cursor, focused, m.hover == pointer{panel, i}), w))
 	}
-	focused := m.panel == sessionsPanel && !m.blurred
-	b := box("[1]─Sessions", lines, m.width, height, focused, len(order), m.sessOffset)
+	b := box(title, lines, m.width, height, focused, len(order), *offset)
 	if hidden := len(order) - h; hidden > 0 && h > 0 {
 		noun := "sessions"
 		if hidden == 1 {
@@ -1458,9 +1593,9 @@ func (m *Model) reposBox(height int) string {
 	for i := m.offset; i < len(rows) && i < m.offset+h; i++ {
 		lines = append(lines, m.renderRow(rows[i], rowLook(i == m.cursor, m.panel == reposPanel && !m.blurred, m.hover == pointer{reposPanel, i}), w))
 	}
-	title := "[2]─Repos"
+	title := "[3]─Repos"
 	if m.showAll {
-		title = "[2]─All repos"
+		title = "[3]─All repos"
 	}
 	if m.filter != "" {
 		title += "─/" + m.filter
@@ -1623,11 +1758,11 @@ func (m *Model) renderRow(r row, sel highlight, w int) string {
 	return fill(left, right, w, sel)
 }
 
-func (m *Model) renderSession(r row, sel highlight, w int) string {
+func (m *Model) renderSession(r row, label string, sel highlight, w int) string {
 	name := m.sessionNameOf(r)
 	right := m.sessionBadges(name, w, !m.sessions[m.parents[name]])
 	gw := lipgloss.Width(r.guide)
-	label := truncate(name, w-gw-2-lipgloss.Width(right))
+	label = truncate(label, w-gw-2-lipgloss.Width(right))
 	if name == m.current {
 		label = currentStyle.Render(label)
 	}

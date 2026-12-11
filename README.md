@@ -22,10 +22,10 @@ orchard turns one terminal into a workspace for everything under `~/projects`. E
 | git | 2.17+ | repos and worktrees |
 | Go | the version in `go.mod` | building |
 | [Claude Code](https://docs.claude.com/en/docs/claude-code) | recent | the `ai` window, status hooks, agents |
-| [gh](https://cli.github.com), logged in | 2.0+ | `[3] Pull requests` (optional) |
+| [gh](https://cli.github.com), logged in | 2.0+ | `[4] Pull requests` (optional) |
 | `notify-send` or `busctl` | any | desktop notifications (optional, Linux) |
 
-`orchard` checks tmux and git on start and refuses to run with a missing or older one. `[4] Ports` reads `/proc` on Linux and runs `lsof` and `ps` on macOS.
+`orchard` checks tmux and git on start and refuses to run with a missing or older one. `[5] Ports` reads `/proc` on Linux and runs `lsof` and `ps` on macOS.
 
 ## Install
 
@@ -38,7 +38,7 @@ orchard                      # from a plain terminal (not inside tmux)
 
 On every start, `orchard` sets up every account dir from the config, plus `$CLAUDE_CONFIG_DIR` when it's set (writing only what is missing or points at another binary; `orchard install` does the same by hand):
 - status hooks in `settings.json` (backed up to `settings.json.orchard.bak` before each change)
-- allow rules for `orchard list`, `spawn`, `send`, `report` and `notice`, so agents can delegate without a permission prompt
+- allow rules for `orchard list`, `spawn`, `agents`, `send`, `report` and `notice`, so agents can delegate without a permission prompt
 - the `orchard-delegate` skill (`skills/orchard-delegate/SKILL.md`), which teaches agents to delegate work in other repos instead of editing them
 
 `orchard uninstall` removes all three. The old names `install-hooks` / `remove-hooks` still work.
@@ -48,7 +48,7 @@ On every start, `orchard` sets up every account dir from the config, plus `$CLAU
 | key | action |
 |---|---|
 | `j` / `k` | move |
-| `1` – `4` | focus `[1] Sessions`, `[2] Repos`, `[3] Pull requests` or `[4] Ports`. In `[3]` / `[4]`, `enter` opens the PR or `http://localhost:<port>` in the browser and `r` refreshes the PRs |
+| `1` – `5` | focus `[1] Sessions`, `[2] Agents` (shown when agents are configured), `[3] Repos`, `[4] Pull requests` or `[5] Ports`. In `[4]` / `[5]`, `enter` opens the PR or `http://localhost:<port>` in the browser and `r` refreshes the PRs |
 | `enter` | open the session (create if missing) and focus it; on a repo row, opens the main worktree |
 | `h` / `l`, `space` | collapse / expand a folder or repo; `h` on something already collapsed jumps to its parent folder |
 | `w` | new worktree for the selected repo: type a branch; an existing local/remote branch is checked out, otherwise it's created from HEAD |
@@ -75,7 +75,7 @@ Picks are saved to `~/.config/orchard/projects`: one path per line, `~` allowed,
 
 To stop the project sessions too: `tmux -L work kill-server`.
 
-Clicking a pane with the mouse also moves focus. In the sidebar a click opens the session or worktree under it (creating the session if needed) or expands / collapses a repo or folder; in `[3] Pull requests` and `[4] Ports` a click selects a row and a second click opens it; the wheel scrolls the panel under the pointer, and the row under it is highlighted. The `Ctrl+P` palette takes clicks, hover and the wheel too.
+Clicking a pane with the mouse also moves focus. In the sidebar a click opens the session or worktree under it (creating the session if needed) or expands / collapses a repo or folder; in `[4] Pull requests` and `[5] Ports` a click selects a row and a second click opens it; the wheel scrolls the panel under the pointer, and the row under it is highlighted. The `Ctrl+P` palette takes clicks, hover and the wheel too.
 
 ## How it works
 
@@ -120,6 +120,31 @@ orchard notice "nightly deps: 3 outdated" --body -    # an entry in your notific
   They use `notify-send` when installed, otherwise D-Bus via `busctl`.
 
 `--brief -` and `send <session> -` read from stdin; `--brief-file <path>` reads a file.
+
+### Agents
+
+Named Claude roles with a fixed prompt, added to Claude's system prompt (`claude --append-system-prompt`). Each one is like a contact in the sidebar's `[2] Agents` panel: its chat session `agent/<name>` is always open (in `dir`, default `chat_dir`; `enter` opens it, `x` restarts it with a fresh chat), and every task sent to it is a session nested under that chat, in that panel rather than `[1] Sessions`.
+
+```toml
+[[agents]]
+name = "reviewer"
+description = "reviews the current branch's changes"
+model = "opus"            # optional
+prompt = """
+You are a code reviewer. Review the diff against the default branch for
+bugs and risky changes. Do not edit files; report your findings.
+"""                       # or prompt_file = "~/notes/reviewer.md"
+```
+
+In any session, tell Claude "send it to the reviewer" (the orchard-delegate skill knows what that means). It runs:
+
+```sh
+orchard agents                                     # the configured agents
+orchard spawn --agent reviewer --brief "…"         # session agent/reviewer/<this session>, in this folder
+orchard spawn web --branch feat/x --agent reviewer --brief "…"   # in another repo
+```
+
+The task replies to the session that asked with `orchard send` (a desktop notification when you aren't watching it); asking again from the same session sends the new brief to its open task session. You can also talk to the agent in its chat and have it start tasks itself; those report back to the chat. Restored sessions resume with their agent's current prompt. A routine runs as an agent with `agent = "<name>"`.
 
 ## Routines
 

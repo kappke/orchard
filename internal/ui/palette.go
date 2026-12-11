@@ -549,11 +549,14 @@ func (p *Palette) commands() []paletteItem {
 		}
 	}
 	items = append(items, p.configCommands()...)
+	items = append(items, cmd("Focus sessions [1]", focus("1")))
+	if len(p.cfg.Agents) > 0 {
+		items = append(items, cmd("Focus agents [2]", focus("2")))
+	}
 	return append(items,
-		cmd("Focus sessions [1]", focus("1")),
-		cmd("Focus repos [2]", focus("2")),
-		cmd("Focus pull requests [3]", focus("3")),
-		cmd("Focus ports [4]", focus("4")),
+		cmd("Focus repos [3]", focus("3")),
+		cmd("Focus pull requests [4]", focus("4")),
+		cmd("Focus ports [5]", focus("5")),
 		destroy("Quit orchard", func() tea.Cmd {
 			return p.confirm("quit orchard (sessions keep running)?", func() tea.Cmd { return quit() })
 		}),

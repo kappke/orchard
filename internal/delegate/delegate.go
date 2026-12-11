@@ -60,14 +60,20 @@ type SpawnOpts struct {
 	Dir     string
 	Session string // session name when there is no Repo
 	Routine string // the routine starting this session, if any
+	// Agent sends the task to that [[agents]] role: a session of its own
+	// under the agent's chat session (its parent), working in the calling
+	// session's folder unless Repo or Dir says otherwise, and replying to
+	// the caller.
+	Agent string
 }
 
 // target is where a spawned Claude works.
 type target struct {
-	session     string
-	dir         string
-	branch      string // "" outside a repo
-	accountPath string
+	session string
+	dir     string
+	branch  string // "" outside a repo
+	account string
+	acct    config.Account
 }
 
 // Spawned is the session a spawn started, or sent its brief to when it was
@@ -84,20 +90,33 @@ func (o *Orchard) Spawn(opts SpawnOpts) (Spawned, error) {
 	if strings.TrimSpace(opts.Brief) == "" {
 		return Spawned{}, errors.New("empty brief")
 	}
-	t, err := o.target(opts)
+	requester := ""
+	if opts.Routine == "" {
+		requester = o.caller()
+	}
+	parent := requester
+	agentFlags := ""
+	if opts.Agent != "" {
+		a, err := workspace.LookupAgent(o.Cfg, opts.Agent)
+		if err != nil {
+			return Spawned{}, err
+		}
+		if agentFlags, err = workspace.AgentFlags(a); err != nil {
+			return Spawned{}, err
+		}
+		if parent, err = workspace.EnsureAgent(o.Cfg, o.Srv, a); err != nil {
+			return Spawned{}, err
+		}
+	}
+	t, err := o.target(opts, requester)
 	if err != nil {
 		return Spawned{}, err
 	}
 	spawned := Spawned{Session: t.session}
-
-	parent := ""
-	if opts.Routine == "" {
-		parent = o.caller()
-	}
-	brief := composeBrief(parent, opts.Routine, t, opts.Brief)
+	brief := composeBrief(briefFrom{parent: parent, requester: requester, routine: opts.Routine, agent: opts.Agent}, t, opts.Brief)
 
 	if o.Srv.Sessions()[t.session] {
-		from := parent
+		from := requester
 		if opts.Routine != "" {
 			from = "routine " + opts.Routine
 		}
@@ -113,11 +132,11 @@ func (o *Orchard) Spawn(opts SpawnOpts) (Spawned, error) {
 	if err != nil {
 		return spawned, err
 	}
-	cmd := "claude \"$(cat " + workspace.ShellQuote(briefPath) + ")\""
-	if _, err := workspace.EnsureAt(o.Cfg, o.Srv, t.session, t.dir, t.accountPath, cmd); err != nil {
+	cmd := "claude" + agentFlags + " \"$(cat " + workspace.ShellQuote(briefPath) + ")\""
+	if _, err := workspace.EnsureWith(o.Cfg, o.Srv, t.session, t.dir, t.acct, cmd); err != nil {
 		return spawned, err
 	}
-	meta := inbox.Meta{Branch: t.branch, Brief: briefPath, Created: time.Now(), Routine: opts.Routine}
+	meta := inbox.Meta{Branch: t.branch, Brief: briefPath, Created: time.Now(), Routine: opts.Routine, Agent: opts.Agent}
 	if parent != "" {
 		meta.Parent, meta.ParentID = o.key(parent), o.Srv.SessionID(parent)
 	}
@@ -125,31 +144,57 @@ func (o *Orchard) Spawn(opts SpawnOpts) (Spawned, error) {
 		return spawned, err
 	}
 
-	account, _ := o.Cfg.AccountFor(t.accountPath)
 	by := ""
 	switch {
 	case opts.Routine != "":
 		by = " by routine " + opts.Routine
-	case parent != "":
-		by = " by " + parent
+	case requester != "":
+		by = " by " + requester
 	}
-	notify.Send("orchard: "+t.session+" started", "Claude spawned"+by+"\n"+firstLine(opts.Brief))
+	what := "Claude"
+	if opts.Agent != "" {
+		what = opts.Agent
+	}
+	notify.Send("orchard: "+t.session+" started", what+" spawned"+by+"\n"+firstLine(opts.Brief))
 	fmt.Fprintf(o.Out, "spawned %s\n  dir:      %s\n", t.session, t.dir)
 	if t.branch != "" {
 		fmt.Fprintf(o.Out, "  branch:   %s\n", t.branch)
 	}
-	fmt.Fprintf(o.Out, "  account:  %s\n", account)
+	if opts.Agent != "" {
+		fmt.Fprintf(o.Out, "  agent:    %s\n", opts.Agent)
+	}
+	fmt.Fprintf(o.Out, "  account:  %s\n", t.account)
 	return spawned, nil
 }
 
 // target resolves (and creates, when needed) the worktree a spawn runs in.
-func (o *Orchard) target(opts SpawnOpts) (target, error) {
+// An agent's task gets a session of its own under the agent's chat,
+// agent/<name>/<where>, never the session it was asked to look at; asked
+// from the same place again, the task goes to that session.
+func (o *Orchard) target(opts SpawnOpts, requester string) (target, error) {
+	t, err := o.place(opts, requester)
+	if err == nil && opts.Agent != "" {
+		chat := workspace.AgentSession(opts.Agent)
+		where := t.session
+		if where == chat || where == "" {
+			where = filepath.Base(t.dir)
+		}
+		t.session = tmux.SanitizeName(chat + "/" + strings.ReplaceAll(where, "/", "-"))
+	}
+	return t, err
+}
+
+func (o *Orchard) place(opts SpawnOpts, requester string) (target, error) {
+	if opts.Repo == "" && opts.Dir == "" && opts.Agent != "" {
+		return o.besideCaller(requester)
+	}
 	if opts.Repo == "" {
 		if opts.Session == "" || opts.Dir == "" {
 			return target{}, errors.New("a spawn without a repo needs a session name and a directory")
 		}
-		name := tmux.SanitizeName(opts.Session)
-		return target{session: name, dir: opts.Dir, accountPath: opts.Dir}, nil
+		t := target{session: tmux.SanitizeName(opts.Session), dir: opts.Dir}
+		t.account, t.acct = o.Cfg.AccountFor(opts.Dir)
+		return t, nil
 	}
 	if !opts.Here && opts.Branch == "" {
 		return target{}, errors.New("--branch is required (or --here to use the main checkout)")
@@ -176,19 +221,62 @@ func (o *Orchard) target(opts SpawnOpts) (target, error) {
 			wt = git.Worktree{Path: path, Branch: opts.Branch}
 		}
 	}
-	return target{session: tmux.SessionName(repo.Name, wt), dir: wt.Path, branch: wt.Label(), accountPath: repo.Path}, nil
+	t := target{session: tmux.SessionName(repo.Name, wt), dir: wt.Path, branch: wt.Label()}
+	t.account, t.acct = o.Cfg.AccountFor(repo.Path)
+	return t, nil
 }
 
-func composeBrief(parent, routine string, t target, task string) string {
+// besideCaller is the calling session's folder (the current one outside
+// orchard), in the Claude account the caller runs in: a worktree's path
+// needn't match the account globs its repo does.
+func (o *Orchard) besideCaller(parent string) (target, error) {
+	t := target{session: parent, dir: o.Srv.SessionPaths()[parent]}
+	if t.dir == "" {
+		dir, err := os.Getwd()
+		if err != nil {
+			return target{}, err
+		}
+		t.dir = dir
+	}
+	if t.session == "" {
+		t.session = filepath.Base(t.dir)
+	}
+	if meta, ok := inbox.LoadMeta(o.key(parent)); ok && parent != "" {
+		t.branch = meta.Branch
+	}
+	t.account, t.acct = o.Cfg.AccountFor(t.dir)
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" && parent != "" {
+		t.account, t.acct = dir, config.Account{Dir: dir}
+		for name, a := range o.Cfg.Accounts {
+			if filepath.Clean(a.Dir) == filepath.Clean(dir) {
+				t.account = name
+			}
+		}
+	}
+	return t, nil
+}
+
+// briefFrom is who a spawn's brief comes from: the session that asked
+// (requester), and the one the new session reports to (parent): the same
+// one, except for an agent's task, whose parent is the agent's chat.
+type briefFrom struct {
+	parent, requester, routine, agent string
+}
+
+func composeBrief(f briefFrom, t target, task string) string {
 	var b strings.Builder
 	from := "orchard"
 	switch {
-	case routine != "":
-		from = fmt.Sprintf("the orchard routine %q", routine)
-	case parent != "":
-		from = fmt.Sprintf("the Claude session %q via orchard", parent)
+	case f.routine != "":
+		from = fmt.Sprintf("the orchard routine %q", f.routine)
+	case f.requester != "":
+		from = fmt.Sprintf("the Claude session %q via orchard", f.requester)
 	}
-	fmt.Fprintf(&b, "You were started by %s.\n", from)
+	if f.agent != "" {
+		fmt.Fprintf(&b, "You are the orchard agent %q, working on a task sent by %s.\n", f.agent, from)
+	} else {
+		fmt.Fprintf(&b, "You were started by %s.\n", from)
+	}
 	if t.branch != "" {
 		fmt.Fprintf(&b, "Work only in this repository: %s (branch %s).\n\n", t.dir, t.branch)
 	} else {
@@ -197,12 +285,17 @@ func composeBrief(parent, routine string, t target, task string) string {
 	b.WriteString("Task:\n")
 	b.WriteString(strings.TrimSpace(task))
 	b.WriteString("\n")
-	if parent != "" {
+	switch {
+	case f.requester != "" && f.requester != f.parent:
+		b.WriteString("\nWhen you finish, or if you are blocked or need a decision, reply to that session with:\n")
+		fmt.Fprintf(&b, "  orchard send %s \"<result>\"\n", f.requester)
+		b.WriteString("Messages from it may arrive later, prefixed with [orchard].\n")
+	case f.requester != "":
 		b.WriteString("\nWhen you finish, or if you are blocked or need a decision, report back with:\n")
 		b.WriteString("  orchard report \"<short summary>\"\n")
 		b.WriteString("Messages from that session may arrive later, prefixed with [orchard].\n")
 	}
-	if routine != "" {
+	if f.routine != "" {
 		b.WriteString("\nWhen you finish, post the results to the user's orchard notifications (title: one line saying what you found; body: the details they need, in Markdown):\n")
 		b.WriteString("  orchard notice \"<title>\" --body - <<'EOF'\n  <details>\n  EOF\n")
 		b.WriteString("Post once, at the end. Your session closes on its own after you stop.\n")
@@ -228,7 +321,9 @@ func (o *Orchard) Send(target, text string) error {
 	if !o.Srv.Sessions()[target] {
 		return fmt.Errorf("no session %q (see `orchard list`)", target)
 	}
-	return o.deliver(target, o.caller(), text, false)
+	me := o.caller()
+	meta, _ := inbox.LoadMeta(o.key(me))
+	return o.deliver(target, me, text, me != "" && meta.Agent != "")
 }
 
 // Report sends a message to the session that spawned this one.
@@ -362,6 +457,36 @@ func (o *Orchard) List(asJSON bool) error {
 			}
 		}
 		fmt.Fprintf(o.Out, "%-30s %-10s %-8s %s\n", e.Session, state, e.Account, e.Path)
+	}
+	return nil
+}
+
+// Agents lists the configured agents.
+func (o *Orchard) Agents(asJSON bool) error {
+	if asJSON {
+		type entry struct {
+			Name        string `json:"name"`
+			Description string `json:"description,omitempty"`
+			Model       string `json:"model,omitempty"`
+		}
+		entries := []entry{}
+		for _, a := range o.Cfg.Agents {
+			entries = append(entries, entry{a.Name, a.Description, a.Model})
+		}
+		enc := json.NewEncoder(o.Out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(entries)
+	}
+	if len(o.Cfg.Agents) == 0 {
+		fmt.Fprintln(o.Out, "no agents configured ([[agents]] in the orchard config)")
+	}
+	for _, a := range o.Cfg.Agents {
+		desc := a.Description
+		if desc == "" {
+			prompt, _ := a.SystemPrompt()
+			desc = firstLine(prompt)
+		}
+		fmt.Fprintf(o.Out, "%-16s %s\n", a.Name, desc)
 	}
 	return nil
 }

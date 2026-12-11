@@ -100,6 +100,7 @@ type Meta struct {
 	Branch   string    `json:"branch"`
 	Brief    string    `json:"brief"` // path of the brief file
 	Routine  string    `json:"routine,omitempty"`
+	Agent    string    `json:"agent,omitempty"` // [[agents]] name it runs as
 	Created  time.Time `json:"created"`
 }
 

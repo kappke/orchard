@@ -48,6 +48,13 @@ For agents (work across repos by delegating):
                                             new worktree + session, Claude starts on the brief
   orchard spawn <repo> --here --brief <text>
                                             same, in the repo's main checkout
+  orchard spawn --agent <name> --brief <text>
+                                            send a task to an agent ([[agents]] in the config):
+                                            session agent/<name>/<this session> in this folder,
+                                            nested under the agent's chat (agent/<name>, always
+                                            open), its prompt in the system prompt; it replies
+                                            with orchard send. With <repo>: in that repo
+  orchard agents [--json]                   the agents
   orchard send <session> <text>             message a session (delivered when its Claude is free)
   orchard report <text>                     message the session that spawned this one
   orchard notice <title> [--body <text>]    post to the notifications menu (routines post
@@ -133,19 +140,31 @@ func run(args []string) error {
 		here := fs.Bool("here", false, "use the repo's main checkout instead of a worktree")
 		brief := fs.String("brief", "", "task for the new Claude session (- for stdin)")
 		briefFile := fs.String("brief-file", "", "read the brief from a file")
+		agent := fs.String("agent", "", "start Claude as this [[agents]] role")
 		rest, err := parse(fs, args[1:])
 		if err != nil {
 			return err
 		}
-		if len(rest) != 1 {
-			return fmt.Errorf("usage: orchard spawn <repo> (--branch <b> | --here) --brief <text>")
+		if len(rest) > 1 || (len(rest) == 0 && *agent == "") {
+			return fmt.Errorf("usage: orchard spawn <repo> (--branch <b> | --here) [--agent <name>] --brief <text>\n       orchard spawn --agent <name> --brief <text>")
 		}
 		text, err := readText(*brief, *briefFile)
 		if err != nil {
 			return err
 		}
-		_, err = agents.Spawn(delegate.SpawnOpts{Repo: rest[0], Branch: *branch, Here: *here, Brief: text})
+		opts := delegate.SpawnOpts{Branch: *branch, Here: *here, Brief: text, Agent: *agent}
+		if len(rest) == 1 {
+			opts.Repo = rest[0]
+		}
+		_, err = agents.Spawn(opts)
 		return err
+	case "agents":
+		fs := flag.NewFlagSet("agents", flag.ContinueOnError)
+		asJSON := fs.Bool("json", false, "JSON output")
+		if _, err := parse(fs, args[1:]); err != nil {
+			return err
+		}
+		return agents.Agents(*asJSON)
 	case "send":
 		if len(args) < 3 {
 			return fmt.Errorf("usage: orchard send <session> <text>")

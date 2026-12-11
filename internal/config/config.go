@@ -42,6 +42,7 @@ type Config struct {
 	Accounts       map[string]Account `toml:"accounts"`
 	Setup          []Setup            `toml:"setup"`
 	Routines       []Routine          `toml:"routines"`
+	Agents         []Agent            `toml:"agents"`
 }
 
 // Roots is `root` in the config: one folder or a list of them.
@@ -88,6 +89,7 @@ type Routine struct {
 	Dir       string `toml:"dir,omitempty"`
 	Brief     string `toml:"brief,omitempty"`
 	BriefFile string `toml:"brief_file,omitempty"`
+	Agent     string `toml:"agent,omitempty"`
 }
 
 // Routine returns the routine called name.
@@ -98,6 +100,38 @@ func (c *Config) Routine(name string) (Routine, bool) {
 		}
 	}
 	return Routine{}, false
+}
+
+// Agent is a named Claude role: its Prompt (or the contents of PromptFile)
+// is appended to Claude's system prompt in its chat session (agent/<name>,
+// always open, in Dir) and in each task session sent to it.
+type Agent struct {
+	Name        string `toml:"name"`
+	Description string `toml:"description,omitempty"`
+	Prompt      string `toml:"prompt,omitempty"`
+	PromptFile  string `toml:"prompt_file,omitempty"`
+	Model       string `toml:"model,omitempty"`
+	Dir         string `toml:"dir,omitempty"`     // its chat's folder; default chat_dir
+	Account     string `toml:"account,omitempty"` // default: the account of Dir
+}
+
+// Agent returns the agent called name.
+func (c *Config) Agent(name string) (Agent, bool) {
+	for _, a := range c.Agents {
+		if a.Name == name {
+			return a, true
+		}
+	}
+	return Agent{}, false
+}
+
+// SystemPrompt is the agent's Prompt, or its PromptFile's contents.
+func (a Agent) SystemPrompt() (string, error) {
+	if a.PromptFile == "" {
+		return a.Prompt, nil
+	}
+	data, err := os.ReadFile(a.PromptFile)
+	return string(data), err
 }
 
 var defaultPrune = []string{
@@ -199,6 +233,16 @@ func (c *Config) applyDefaults() {
 		if r.BriefFile != "" {
 			r.BriefFile = Expand(r.BriefFile)
 		}
+	}
+	for i := range c.Agents {
+		a := &c.Agents[i]
+		if a.PromptFile != "" {
+			a.PromptFile = Expand(a.PromptFile)
+		}
+		if a.Dir == "" {
+			a.Dir = c.ChatDir
+		}
+		a.Dir = Expand(a.Dir)
 	}
 }
 

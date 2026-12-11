@@ -123,15 +123,42 @@ func TestSessionsBoxCountsHidden(t *testing.T) {
 		width:    30,
 	}
 	order := m.sessionOrder()
-	if last := lastLine(m.sessionsBox(order, 5)); !strings.Contains(last, "+2 sessions") {
+	if last := lastLine(m.sessionsBox(sessionsPanel, "[1]─Sessions", order, 5)); !strings.Contains(last, "+2 sessions") {
 		t.Fatalf("3 of 5 shown, bottom border = %q", last)
 	}
-	if last := lastLine(m.sessionsBox(order, 6)); !strings.Contains(last, "+1 session ") {
+	if last := lastLine(m.sessionsBox(sessionsPanel, "[1]─Sessions", order, 6)); !strings.Contains(last, "+1 session ") {
 		t.Fatalf("4 of 5 shown, bottom border = %q", last)
 	}
-	if last := lastLine(m.sessionsBox(order, 7)); strings.Contains(last, "+") {
+	if last := lastLine(m.sessionsBox(sessionsPanel, "[1]─Sessions", order, 7)); strings.Contains(last, "+") {
 		t.Fatalf("all shown, bottom border = %q", last)
 	}
 }
 
 func lastLine(s string) string { return s[strings.LastIndex(s, "\n")+1:] }
+
+func TestAgentsPanel(t *testing.T) {
+	m := &Model{
+		cfg: &config.Config{Agents: []config.Agent{{Name: "reviewer"}, {Name: "tester"}}},
+		sessions: map[string]bool{
+			"chat": true, "agent/reviewer": true, "agent/reviewer/chat": true, "api/feat": true, "stray": true,
+		},
+		parents: map[string]string{"agent/reviewer/chat": "agent/reviewer", "api/feat": "agent/reviewer/chat", "stray": "chat"},
+		scanned: true,
+		width:   40,
+	}
+	names := func(order []row, label func(string) string) string {
+		var out []string
+		for _, r := range order {
+			out = append(out, r.guide+label(m.sessionNameOf(r)))
+		}
+		return strings.Join(out, "|")
+	}
+	same := func(s string) string { return s }
+	if got := names(m.sessionOrder(), same); got != "chat|└── stray" {
+		t.Errorf("sessions = %q", got)
+	}
+	// tester isn't running yet: listed anyway, enter starts it.
+	if got := names(m.agentOrder(), m.agentLabel); got != "reviewer|└── chat|    └── api/feat|tester" {
+		t.Errorf("agents = %q", got)
+	}
+}

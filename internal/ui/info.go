@@ -22,7 +22,7 @@ import (
 	"orchard/internal/tmux"
 )
 
-// The sidebar's [3] Pull requests and [4] Ports panels show the open PRs of
+// The sidebar's [4] Pull requests and [5] Ports panels show the open PRs of
 // the current session's tree and the ports each session's processes listen on.
 
 // Each source refreshes on its own timer, so a slow one never holds up the

@@ -26,6 +26,7 @@ const skillName = "orchard-delegate"
 var allowRules = []string{
 	"Bash(orchard list:*)",
 	"Bash(orchard spawn:*)",
+	"Bash(orchard agents:*)",
 	"Bash(orchard send:*)",
 	"Bash(orchard report:*)",
 	"Bash(orchard notice:*)",

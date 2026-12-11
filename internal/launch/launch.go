@@ -131,6 +131,9 @@ func create(cfg *config.Config, outer tmux.Server) error {
 			fmt.Fprintln(os.Stderr, "orchard: restoring sessions:", err)
 		}
 	}
+	if err := workspace.EnsureAgents(cfg, inner); err != nil {
+		fmt.Fprintln(os.Stderr, "orchard: starting agents:", err)
+	}
 	// Killing the session the inner client shows must not detach it, or the
 	// work pane would exit.
 	_ = inner.Run("set", "-g", "detach-on-destroy", "off")

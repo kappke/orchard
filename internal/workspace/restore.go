@@ -22,6 +22,7 @@ type SavedSession struct {
 	Config string `json:"config_dir,omitempty"` // CLAUDE_CONFIG_DIR Claude ran with
 	Parent string `json:"parent,omitempty"`     // session that spawned it
 	Branch string `json:"branch,omitempty"`
+	Agent  string `json:"agent,omitempty"` // [[agents]] name it was spawned as
 }
 
 // snapshotFile lives in the state dir, not the runtime dir with the status
@@ -52,7 +53,7 @@ func SaveSnapshot(srv tmux.Server) error {
 				continue
 			}
 			s.Parent = meta.ParentName(ids)
-			s.Branch = meta.Branch
+			s.Branch, s.Agent = meta.Branch, meta.Agent
 		}
 		if st, ok := status.Read(key); ok {
 			s.Claude, s.Config = st.Claude, st.Config
@@ -98,24 +99,36 @@ func Restore(cfg *config.Config, srv tmux.Server) ([]string, error) {
 		if fi, err := os.Stat(s.Dir); err != nil || !fi.IsDir() {
 			continue
 		}
-		if err := create(srv, s.Name, s.Dir, s.account(cfg), withClaudeCmd(cfg.Windows, s.claudeCmd())); err != nil {
+		if err := create(srv, s.Name, s.Dir, s.account(cfg), withClaudeCmd(cfg.Windows, s.claudeCmd(cfg))); err != nil {
 			return restored, err
 		}
 		running[s.Name] = true
 		restored = append(restored, s.Name)
 		key := status.Key(srv.Socket, s.Name)
-		if _, ok := inbox.LoadMeta(key); !ok && s.Parent != "" {
-			_ = inbox.SaveMeta(key, inbox.Meta{Parent: status.Key(srv.Socket, s.Parent), Branch: s.Branch})
+		if _, ok := inbox.LoadMeta(key); !ok && (s.Parent != "" || s.Agent != "") {
+			meta := inbox.Meta{Branch: s.Branch, Agent: s.Agent}
+			if s.Parent != "" {
+				meta.Parent = status.Key(srv.Socket, s.Parent)
+			}
+			_ = inbox.SaveMeta(key, meta)
 		}
 	}
 	return restored, nil
 }
 
-func (s SavedSession) claudeCmd() string {
+// claudeCmd resumes the conversation, as its agent when that is still
+// configured: --resume doesn't keep an appended system prompt.
+func (s SavedSession) claudeCmd(cfg *config.Config) string {
 	if s.Claude == "" {
 		return ""
 	}
-	return "claude --resume " + ShellQuote(s.Claude)
+	cmd := "claude --resume " + ShellQuote(s.Claude)
+	if a, ok := cfg.Agent(s.Agent); ok && s.Agent != "" {
+		if flags, err := AgentFlags(a); err == nil {
+			cmd += flags
+		}
+	}
+	return cmd
 }
 
 // account is the recorded CLAUDE_CONFIG_DIR, else the folder's account from

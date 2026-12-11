@@ -69,7 +69,7 @@ dir = "~/.claude"
 		return strings.TrimSpace(out)
 	}
 
-	waitScreen("the layout", "[1]─Sessions", "[2]─Repos", "[3]─Pull requests", "[4]─Ports", "api")
+	waitScreen("the layout", "[1]─Sessions", "[3]─Repos", "[4]─Pull requests", "[5]─Ports", "api")
 	if !inner.Sessions()["home"] {
 		t.Fatalf("inner sessions = %v", inner.Sessions())
 	}
@@ -78,7 +78,7 @@ dir = "~/.claude"
 	}
 
 	// Enter on the repo opens its main worktree and starts Claude there.
-	keys("2", "Enter")
+	keys("3", "Enter")
 	testenv.WaitFor(t, 10*time.Second, "session api", func() bool { return inner.Sessions()["api"] })
 	testenv.WaitFor(t, 10*time.Second, "claude in api", func() bool { return len(e.ClaudeRuns()) == 1 })
 	testenv.WaitFor(t, 5*time.Second, "focus on the work pane", func() bool { return activeRole() == "work" })
@@ -92,10 +92,10 @@ dir = "~/.claude"
 	keys("M-b")
 	testenv.WaitFor(t, 5*time.Second, "Alt+B to the sidebar", func() bool { return activeRole() == "sidebar" })
 	// The PR and ports panels follow the current session, inside the sidebar.
-	keys("4")
-	waitScreen("api in [4] Ports", "no ports")
+	keys("5")
+	waitScreen("api in [5] Ports", "no ports")
 	if r := activeRole(); r != "sidebar" {
-		t.Fatalf("4 moved focus to %q", r)
+		t.Fatalf("5 moved focus to %q", r)
 	}
 	keys("q")
 	testenv.WaitFor(t, 5*time.Second, "the outer server to stop", func() bool { return len(outer.Sessions()) == 0 })
