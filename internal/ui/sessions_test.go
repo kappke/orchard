@@ -1,6 +1,7 @@
 package ui
 
 import (
+	tea "github.com/charmbracelet/bubbletea"
 	"orchard/internal/ports"
 	"orchard/internal/tmux"
 	"strings"
@@ -123,13 +124,13 @@ func TestSessionsBoxCountsHidden(t *testing.T) {
 		width:    30,
 	}
 	order := m.sessionOrder()
-	if last := lastLine(m.sessionsBox(sessionsPanel, "[1]─Sessions", order, 5)); !strings.Contains(last, "+2 sessions") {
+	if last := lastLine(m.sessionsBox(sessionsPanel, "[2]─Sessions", order, 5)); !strings.Contains(last, "+2 sessions") {
 		t.Fatalf("3 of 5 shown, bottom border = %q", last)
 	}
-	if last := lastLine(m.sessionsBox(sessionsPanel, "[1]─Sessions", order, 6)); !strings.Contains(last, "+1 session ") {
+	if last := lastLine(m.sessionsBox(sessionsPanel, "[2]─Sessions", order, 6)); !strings.Contains(last, "+1 session ") {
 		t.Fatalf("4 of 5 shown, bottom border = %q", last)
 	}
-	if last := lastLine(m.sessionsBox(sessionsPanel, "[1]─Sessions", order, 7)); strings.Contains(last, "+") {
+	if last := lastLine(m.sessionsBox(sessionsPanel, "[2]─Sessions", order, 7)); strings.Contains(last, "+") {
 		t.Fatalf("all shown, bottom border = %q", last)
 	}
 }
@@ -160,5 +161,31 @@ func TestAgentsPanel(t *testing.T) {
 	// tester isn't running yet: listed anyway, enter starts it.
 	if got := names(m.agentOrder(), m.agentLabel); got != "reviewer|└── chat|    └── api/feat|tester" {
 		t.Errorf("agents = %q", got)
+	}
+}
+
+func TestFoldPanels(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	m := &Model{
+		cfg:      &config.Config{},
+		sessions: map[string]bool{"chat": true},
+		scanned:  true, width: 30, height: 20, panel: prPanel,
+		expanded: map[string]bool{}, dirOpen: map[string]bool{}, picked: map[string]bool{},
+		hover: noPointer,
+	}
+	m.toggleFold(prPanel)
+	view := m.View()
+	if !strings.Contains(view, "╶─[4]─Pull requests ▸") || strings.Contains(view, "╭─[4]") {
+		t.Fatalf("PRs not folded:\n%s", view)
+	}
+	if lines := strings.Count(view, "\n"); lines != m.height-1 {
+		t.Errorf("view has %d lines, want %d", lines+1, m.height)
+	}
+	if got := loadFolded(); !got[prPanel] || len(got) != 1 {
+		t.Errorf("saved folds = %v", got)
+	}
+	m.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'4'}})
+	if m.folded[prPanel] || len(loadFolded()) != 0 {
+		t.Errorf("4 didn't unfold [4]: %v", m.folded)
 	}
 }

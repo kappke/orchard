@@ -48,12 +48,14 @@ On every start, `orchard` sets up every account dir from the config, plus `$CLAU
 | key | action |
 |---|---|
 | `j` / `k` | move |
-| `1` – `5` | focus `[1] Sessions`, `[2] Agents` (shown when agents are configured), `[3] Repos`, `[4] Pull requests` or `[5] Ports`. In `[4]` / `[5]`, `enter` opens the PR or `http://localhost:<port>` in the browser and `r` refreshes the PRs |
+| `1` – `5` | focus `[1] Agents` (shown when agents are configured), `[2] Sessions`, `[3] Repos`, `[4] Pull requests` or `[5] Ports` (unfolding it if folded). In `[4]` / `[5]`, `enter` opens the PR or `http://localhost:<port>` in the browser and `r` refreshes the PRs |
+| `z` | fold the focused panel to its title line (or unfold it); its number or a click unfolds it. Remembered in `~/.local/state/orchard/folded-panels` |
+| `Tab` | focus the work pane |
 | `enter` | open the session (create if missing) and focus it; on a repo row, opens the main worktree |
 | `h` / `l`, `space` | collapse / expand a folder or repo; `h` on something already collapsed jumps to its parent folder |
 | `w` | new worktree for the selected repo: type a branch; an existing local/remote branch is checked out, otherwise it's created from HEAD |
-| `n` | new session outside any repo: type a folder, then a name (defaults to the folder's); it gets the usual windows. Sessions outside repos (yours, `home`, repo-less routines) are listed under `[1] Sessions` |
-| `R` | rename a session outside any repo (in `[1] Sessions`) |
+| `n` | new session outside any repo: type a folder, then a name (defaults to the folder's); it gets the usual windows. Sessions outside repos (yours, `home`, repo-less routines) are listed under `[2] Sessions` |
+| `R` | rename a session outside any repo (in `[2] Sessions`) |
 | `x` | on a running session: kill it (asks y/N). On a worktree with no session: delete the worktree with `git worktree remove` (asks y/N; refused if it has changes; the branch is kept) |
 | `/` | filter repos by name (`esc` clears) |
 | `s` | pick / unpick the repo under the cursor; on a folder, picks every repo inside (or unpicks them all if they are all picked) |
@@ -123,7 +125,7 @@ orchard notice "nightly deps: 3 outdated" --body -    # an entry in your notific
 
 ### Agents
 
-Named Claude roles with a fixed prompt, added to Claude's system prompt (`claude --append-system-prompt`). Each one is like a contact in the sidebar's `[2] Agents` panel: its chat session `agent/<name>` is always open (in `dir`, default `chat_dir`; `enter` opens it, `x` restarts it with a fresh chat), and every task sent to it is a session nested under that chat, in that panel rather than `[1] Sessions`.
+Named Claude roles with a fixed prompt, added to Claude's system prompt (`claude --append-system-prompt`). Each one is like a contact in the sidebar's `[1] Agents` panel, at the top: its chat session `agent/<name>` is always open (in `dir`, default `chat_dir`; `enter` opens it, `x` restarts it with a fresh chat), and every task sent to it is a session nested under that chat, in that panel rather than `[2] Sessions`.
 
 ```toml
 [[agents]]

@@ -69,7 +69,7 @@ dir = "~/.claude"
 		return strings.TrimSpace(out)
 	}
 
-	waitScreen("the layout", "[1]─Sessions", "[3]─Repos", "[4]─Pull requests", "[5]─Ports", "api")
+	waitScreen("the layout", "[2]─Sessions", "[3]─Repos", "[4]─Pull requests", "[5]─Ports", "api")
 	if !inner.Sessions()["home"] {
 		t.Fatalf("inner sessions = %v", inner.Sessions())
 	}

@@ -250,7 +250,7 @@ func (m *Model) infoKey(k tea.KeyMsg) (tea.Cmd, bool) {
 	case "r":
 		m.msg = "refreshing PRs…"
 		return m.fetchPRs(true), true
-	case "q", "ctrl+c", "Q", "?", "<", ">", "alt+up", "alt+down", "n", "1", "2", "3", "4":
+	case "q", "ctrl+c", "Q", "?", "<", ">", "alt+up", "alt+down", "n", "N", "z", "tab", "1", "2", "3", "4", "5":
 		return nil, false
 	}
 	return nil, true

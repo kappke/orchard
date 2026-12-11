@@ -549,10 +549,10 @@ func (p *Palette) commands() []paletteItem {
 		}
 	}
 	items = append(items, p.configCommands()...)
-	items = append(items, cmd("Focus sessions [1]", focus("1")))
 	if len(p.cfg.Agents) > 0 {
-		items = append(items, cmd("Focus agents [2]", focus("2")))
+		items = append(items, cmd("Focus agents [1]", focus("1")))
 	}
+	items = append(items, cmd("Focus sessions [2]", focus("2")))
 	return append(items,
 		cmd("Focus repos [3]", focus("3")),
 		cmd("Focus pull requests [4]", focus("4")),

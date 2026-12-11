@@ -59,7 +59,7 @@ confirm_default_yes = false  # true: enter answers yes to confirmations (kill se
 # brief_file = "~/notes/morning.md"
 
 # Agents: named Claude roles, each with its chat session agent/<name> always
-# open in the sidebar's [2] Agents panel (in `dir`, default chat_dir).
+# open in the sidebar's [1] Agents panel (in `dir`, default chat_dir).
 # `prompt` (or the file `prompt_file`) is appended to Claude's system prompt
 # there and in every task sent to the agent. Tell a Claude "send it to the reviewer" and it runs
 # `orchard spawn --agent reviewer --brief "..."`: a session

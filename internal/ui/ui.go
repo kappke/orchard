@@ -42,8 +42,8 @@ const (
 )
 
 const (
-	sessionsPanel = iota
-	agentsPanel
+	agentsPanel = iota
+	sessionsPanel
 	reposPanel
 	prPanel
 	portsPanel
@@ -102,10 +102,11 @@ type Model struct {
 	showAll  bool
 
 	panel                    int
-	blurred                  bool // the work pane has tmux focus, not the sidebar
-	cursor, offset           int  // repos panel
-	sessCursor, sessOffset   int  // sessions panel
-	agentCursor, agentOffset int  // agents panel
+	blurred                  bool         // the work pane has tmux focus, not the sidebar
+	cursor, offset           int          // repos panel
+	sessCursor, sessOffset   int          // sessions panel
+	agentCursor, agentOffset int          // agents panel
+	folded                   map[int]bool // panels shrunk to their title line (z)
 	width, height            int
 	regions                  []region // panel boxes as last drawn, for clicks
 	hover                    pointer  // row under the mouse
@@ -140,6 +141,7 @@ func Run(cfg *config.Config) error {
 		hover:    noPointer,
 		update:   newUpdateWatch(),
 		info:     info{prs: loadPRCache()},
+		folded:   loadFolded(),
 	}
 	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithReportFocus(), tea.WithMouseAllMotion()).Run()
 	return err
@@ -326,6 +328,10 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 	default:
 		return nil
 	}
+	if m.folded[panel] {
+		m.toggleFold(panel)
+		return nil
+	}
 	if row < 0 {
 		return nil
 	}
@@ -506,18 +512,19 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 
 	rows := m.rows()
 	switch k.String() {
-	case "1":
-		m.panel = sessionsPanel
-	case "2":
-		if len(m.cfg.Agents) > 0 {
-			m.panel = agentsPanel
+	case "1", "2", "3", "4", "5":
+		panel := int(k.Runes[0] - '1')
+		if panel == agentsPanel && len(m.cfg.Agents) == 0 {
+			break
 		}
-	case "3":
-		m.panel = reposPanel
-	case "4":
-		m.panel = prPanel
-	case "5":
-		m.panel = portsPanel
+		m.panel = panel
+		if m.folded[panel] {
+			m.toggleFold(panel)
+		}
+	case "z":
+		m.toggleFold(m.panel)
+	case "tab":
+		return focusWork
 	case "q", "Q", "ctrl+c":
 		return quit()
 	case "?":
@@ -662,7 +669,7 @@ func (m *Model) sessionKey(k tea.KeyMsg) (tea.Cmd, bool) {
 				m.mode, m.target, m.input = renameSession, r.session, r.session
 			}
 		}
-	case "q", "ctrl+c", "Q", "?", "<", ">", "alt+up", "alt+down", "r", "n", "N", "1", "2", "3", "4", "5":
+	case "q", "ctrl+c", "Q", "?", "<", ">", "alt+up", "alt+down", "r", "n", "N", "z", "tab", "1", "2", "3", "4", "5":
 		return nil, false
 	}
 	*cursor = min(max(*cursor, 0), max(len(order)-1, 0))
@@ -708,7 +715,7 @@ func (m *Model) openAgent(a config.Agent) tea.Cmd {
 }
 
 // inAgentTree reports whether name is an agent's chat or descends from one:
-// those are listed in [2] Agents, not [1] Sessions.
+// those are listed in [1] Agents, not [2] Sessions.
 func (m *Model) inAgentTree(name string) bool {
 	for i := 0; i < 32 && name != ""; i++ {
 		if _, ok := m.agentOf(name); ok {
@@ -735,7 +742,7 @@ func (m *Model) agentOrder() []row {
 	return nestSessions(order, m.sessionNameOf, m.parents)
 }
 
-// agentLabel is how [2] Agents names a session: an agent's chat by the
+// agentLabel is how [1] Agents names a session: an agent's chat by the
 // agent's name, its tasks without the agent/<name>/ prefix.
 func (m *Model) agentLabel(name string) string {
 	if a, ok := m.agentOf(name); ok {
@@ -1448,8 +1455,11 @@ const (
 	folderOpen   = "\uf07c"
 )
 
-const helpText = `1 - 5  sessions / agents / repos
+const helpText = `1 - 5  agents / sessions / repos
        / PRs / ports panel
+z      fold / unfold the panel
+       (its number unfolds it too)
+Tab    focus the work pane
 enter  open session, PR or port
        (r in PRs: refresh)
 j / k  move
@@ -1514,18 +1524,35 @@ func (m *Model) View() string {
 	// agents configured, no panel); sessions up to two thirds of the rest (a
 	// third hid sessions whenever the current tree had many PRs or ports);
 	// repos fill what is left.
+	// A folded panel is its title line, and leaves its space to repos (or
+	// sessions, when repos is folded too).
 	var heights [5]int
 	most := max(avail/4, 3)
-	if len(agents) > 0 {
-		heights[agentsPanel] = min(len(agents)+2, most)
+	size := func(p, want int) int {
+		if m.folded[p] {
+			return 1
+		}
+		return want
 	}
-	heights[prPanel] = min(len(prs)+2, most)
-	heights[portsPanel] = min(len(portList)+2, most)
+	if len(agents) > 0 {
+		heights[agentsPanel] = size(agentsPanel, min(len(agents)+2, most))
+	}
+	heights[prPanel] = size(prPanel, min(len(prs)+2, most))
+	heights[portsPanel] = size(portsPanel, min(len(portList)+2, most))
 	rest := avail - heights[agentsPanel] - heights[prPanel] - heights[portsPanel]
-	sessRows := min(max(len(order), 1), max((rest-4)*2/3, 1))
-	heights[sessionsPanel] = sessRows + 2
-	heights[reposPanel] = rest - sessRows - 2
-	if heights[reposPanel] < 3 {
+	switch {
+	case m.folded[sessionsPanel] && m.folded[reposPanel]:
+		heights[sessionsPanel], heights[reposPanel] = 1, 1
+	case m.folded[sessionsPanel]:
+		heights[sessionsPanel], heights[reposPanel] = 1, rest-1
+	case m.folded[reposPanel]:
+		heights[sessionsPanel], heights[reposPanel] = rest-1, 1
+	default:
+		sessRows := min(max(len(order), 1), max((rest-4)*2/3, 1))
+		heights[sessionsPanel] = sessRows + 2
+		heights[reposPanel] = rest - sessRows - 2
+	}
+	if tooShort(heights, m.folded) {
 		// Too short for all: show only the focused panel.
 		heights = [5]int{}
 		heights[m.panel] = avail
@@ -1537,26 +1564,105 @@ func (m *Model) View() string {
 	}
 	m.regions = layout(boxes...)
 	var panels []string
+	used := 0
 	for _, r := range m.regions {
+		used += r.height
+		if r.height == 1 {
+			panels = append(panels, m.foldedLine(r.panel))
+			continue
+		}
 		switch r.panel {
 		case sessionsPanel:
-			panels = append(panels, m.sessionsBox(sessionsPanel, "[1]─Sessions", order, r.height))
+			panels = append(panels, m.sessionsBox(sessionsPanel, panelTitles[sessionsPanel], order, r.height))
 		case agentsPanel:
-			panels = append(panels, m.sessionsBox(agentsPanel, "[2]─Agents", agents, r.height))
+			panels = append(panels, m.sessionsBox(agentsPanel, panelTitles[agentsPanel], agents, r.height))
 		case reposPanel:
 			panels = append(panels, m.reposBox(r.height))
 		case prPanel:
-			panels = append(panels, m.infoBox(prPanel, "[4]─Pull requests", prs, r.height))
+			panels = append(panels, m.infoBox(prPanel, panelTitles[prPanel], prs, r.height))
 		case portsPanel:
-			panels = append(panels, m.infoBox(portsPanel, "[5]─Ports", portList, r.height))
+			panels = append(panels, m.infoBox(portsPanel, panelTitles[portsPanel], portList, r.height))
 		}
 	}
 	last := m.regions[len(m.regions)-1].panel
 	panels[len(panels)-1] = m.update.inBorder(panels[len(panels)-1], m.width, m.panel == last && !m.blurred)
+	// Everything folded: keep the footer at the bottom.
+	for ; used < avail; used++ {
+		panels = append(panels, "")
+	}
 	return strings.Join(panels, "\n") + "\n" + m.footer()
 }
 
-// sessionsBox draws [1] Sessions or [2] Agents.
+// tooShort: an open sessions panel needs a row, an open repos panel three.
+func tooShort(heights [5]int, folded map[int]bool) bool {
+	return !folded[sessionsPanel] && heights[sessionsPanel] < 3 || !folded[reposPanel] && heights[reposPanel] < 3
+}
+
+var panelTitles = [...]string{"[1]─Agents", "[2]─Sessions", "[3]─Repos", "[4]─Pull requests", "[5]─Ports"}
+
+// foldedLine draws a folded panel: its title on a single border line.
+func (m *Model) foldedLine(panel int) string {
+	style := borderStyle
+	if m.panel == panel && !m.blurred {
+		style = focusStyle
+	}
+	inner := max(m.width-2, 0)
+	title := truncate(panelTitles[panel]+" ▸", max(inner-1, 0))
+	return style.Render("╶─" + title + strings.Repeat("─", max(inner-1-lipgloss.Width(title), 0)) + "╴")
+}
+
+// toggleFold folds or unfolds panel and remembers it across restarts.
+func (m *Model) toggleFold(panel int) {
+	if m.folded == nil {
+		m.folded = map[int]bool{}
+	}
+	if m.folded[panel] {
+		delete(m.folded, panel)
+	} else {
+		m.folded[panel] = true
+	}
+	if err := saveFolded(m.folded); err != nil {
+		m.msg = "error: " + err.Error()
+	}
+}
+
+var panelNames = [...]string{"agents", "sessions", "repos", "prs", "ports"}
+
+func foldedFile() string { return filepath.Join(config.StateDir(), "folded-panels") }
+
+func loadFolded() map[int]bool {
+	folded := map[int]bool{}
+	data, _ := os.ReadFile(foldedFile())
+	for _, name := range strings.Fields(string(data)) {
+		for p, n := range panelNames {
+			if n == name {
+				folded[p] = true
+			}
+		}
+	}
+	return folded
+}
+
+func saveFolded(folded map[int]bool) error {
+	var names []string
+	for p, n := range panelNames {
+		if folded[p] {
+			names = append(names, n)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(foldedFile()), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(foldedFile(), []byte(strings.Join(names, "\n")+"\n"), 0o600)
+}
+
+// focusWork moves tmux focus to the work pane.
+func focusWork() tea.Msg {
+	tmux.FocusRole("work")
+	return nil
+}
+
+// sessionsBox draws [1] Agents or [2] Sessions.
 func (m *Model) sessionsBox(panel int, title string, order []row, height int) string {
 	_, cursor, offset := m.sessionList(panel)
 	h, w := max(height-2, 0), m.width-2
@@ -1572,7 +1678,9 @@ func (m *Model) sessionsBox(panel int, title string, order []row, height int) st
 		if panel == agentsPanel {
 			label = m.agentLabel(name)
 		}
-		lines = append(lines, m.renderSession(order[i], label, rowLook(i == *cursor, focused, m.hover == pointer{panel, i}), w))
+		// The cursor shows only in the panel last used: the other list's
+		// cursor would look like a second current session.
+		lines = append(lines, m.renderSession(order[i], label, rowLook(i == *cursor && m.panel == panel, focused, m.hover == pointer{panel, i}), w))
 	}
 	b := box(title, lines, m.width, height, focused, len(order), *offset)
 	if hidden := len(order) - h; hidden > 0 && h > 0 {
@@ -1593,7 +1701,7 @@ func (m *Model) reposBox(height int) string {
 	for i := m.offset; i < len(rows) && i < m.offset+h; i++ {
 		lines = append(lines, m.renderRow(rows[i], rowLook(i == m.cursor, m.panel == reposPanel && !m.blurred, m.hover == pointer{reposPanel, i}), w))
 	}
-	title := "[3]─Repos"
+	title := panelTitles[reposPanel]
 	if m.showAll {
 		title = "[3]─All repos"
 	}
