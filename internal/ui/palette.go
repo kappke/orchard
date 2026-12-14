@@ -524,7 +524,20 @@ func (p *Palette) commands() []paletteItem {
 		return p.pick("repo", repos)
 	}))
 	newProject := func(root string) tea.Cmd {
-		return p.askFor("new project in "+tildePath(root), "", func(name string) tea.Cmd { return p.newProject(root, name) })
+		return p.pick("new project in "+tildePath(root), []paletteItem{
+			{name: "Empty repo", glyph: dimStyle.Render("›"), act: func() tea.Cmd {
+				return p.askFor("new project in "+tildePath(root), "", func(name string) tea.Cmd { return p.newProject(root, name, "") })
+			}},
+			{name: "Clone repo", glyph: dimStyle.Render("›"), act: func() tea.Cmd {
+				return p.askFor("clone URL into "+tildePath(root), "", func(url string) tea.Cmd {
+					url = strings.TrimSpace(url)
+					if url == "" {
+						return nil
+					}
+					return p.askFor("folder in "+tildePath(root), git.CloneName(url), func(name string) tea.Cmd { return p.newProject(root, name, url) })
+				})
+			}},
+		})
 	}
 	items = append(items, create("New project…", func() tea.Cmd {
 		if len(p.cfg.Roots) == 1 {
@@ -681,9 +694,9 @@ func (p *Palette) addWorktree(repo git.Repo, branch string) tea.Cmd {
 	}
 }
 
-// newProject creates the repo root/name (name may hold subfolders) and
-// opens its session.
-func (p *Palette) newProject(root, name string) tea.Cmd {
+// newProject creates the repo root/name (name may hold subfolders), empty or
+// cloned from url, and opens its session.
+func (p *Palette) newProject(root, name, url string) tea.Cmd {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil
@@ -699,9 +712,14 @@ func (p *Palette) newProject(root, name string) tea.Cmd {
 	}
 	repo := git.Repo{Name: git.RepoNames(p.cfg.Roots, paths)[dir], Path: dir}
 	p.msg = "creating " + tildePath(dir) + "…"
+	create := func() error { return git.Init(dir) }
+	if url != "" {
+		p.msg = "cloning into " + tildePath(dir) + "…"
+		create = func() error { return git.Clone(url, dir) }
+	}
 	cfg, srv := p.cfg, p.srv
 	return func() tea.Msg {
-		if err := git.Init(dir); err != nil {
+		if err := create(); err != nil {
 			return doneMsg{err: err}
 		}
 		return openWorktree(cfg, srv, repo, repo.Main())()

@@ -272,6 +272,30 @@ func Init(path string) error {
 	return nil
 }
 
+// Clone clones url into path, refusing a path that exists like Init. Git
+// never prompts for credentials: nothing could answer it.
+func Clone(url, path string) error {
+	if _, err := os.Stat(path); err == nil {
+		return &cmdError{path + " already exists"}
+	}
+	cmd := exec.Command("git", "clone", "--quiet", url, path)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return &cmdError{strings.TrimSpace(string(out))}
+	}
+	return nil
+}
+
+// CloneName is the folder git clone would pick for url: its last path
+// element without ".git".
+func CloneName(url string) string {
+	url = strings.TrimRight(strings.TrimSpace(url), "/")
+	if i := strings.LastIndexAny(url, "/:"); i >= 0 {
+		url = url[i+1:]
+	}
+	return strings.TrimSuffix(url, ".git")
+}
+
 // RemoveWorktree deletes a linked worktree. git refuses when it has
 // uncommitted changes or untracked files.
 func RemoveWorktree(repoPath, wtPath string) error {

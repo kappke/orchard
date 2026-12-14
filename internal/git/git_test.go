@@ -193,3 +193,33 @@ func TestInit(t *testing.T) {
 		t.Error("Init over an existing folder succeeded")
 	}
 }
+
+func TestCloneName(t *testing.T) {
+	for url, want := range map[string]string{
+		"git@github.com:me/api.git":     "api",
+		"https://github.com/me/web/":    "web",
+		"https://github.com/me/cli.git": "cli",
+		"host:repo":                     "repo",
+	} {
+		if got := CloneName(url); got != want {
+			t.Errorf("CloneName(%q) = %q, want %q", url, got, want)
+		}
+	}
+}
+
+func TestClone(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "src")
+	if err := Init(src); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "a", "dst")
+	if err := Clone(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Clone(src, dst); err == nil {
+		t.Error("cloned over an existing folder")
+	}
+}

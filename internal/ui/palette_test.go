@@ -181,10 +181,18 @@ func TestPaletteNewProject(t *testing.T) {
 		t.Fatalf("sub %q %v", p.subLabel, p.sub)
 	}
 	p.sub[1].act()
-	if p.onInput == nil || p.ask != "new project in /work" {
+	if p.subLabel != "new project in /work" || len(p.sub) != 2 {
+		t.Fatalf("sub %q %v", p.subLabel, p.sub)
+	}
+	p.sub[1].act()
+	if p.onInput == nil || p.ask != "clone URL into /work" {
 		t.Fatalf("ask %q", p.ask)
 	}
-	if cmd := p.newProject("/work", "../escape"); cmd != nil || !strings.HasPrefix(p.msg, "error:") {
+	p.onInput("git@github.com:me/api.git")
+	if p.ask != "folder in /work" || p.input != "api" {
+		t.Fatalf("ask %q input %q", p.ask, p.input)
+	}
+	if cmd := p.newProject("/work", "../escape", ""); cmd != nil || !strings.HasPrefix(p.msg, "error:") {
 		t.Errorf("escaping name: msg %q", p.msg)
 	}
 }
