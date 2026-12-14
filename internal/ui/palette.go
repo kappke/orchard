@@ -23,8 +23,9 @@ import (
 	"orchard/internal/workspace"
 )
 
-// Palette is the Ctrl+P popup: fuzzy search over sessions and worktrees, a
-// quick "new chat" with the typed text, and commands after a leading ">".
+// Palette is the Ctrl+P popup: the commands, first "Jump to session…" (fuzzy
+// search over sessions and worktrees), and a quick "new chat" with the typed
+// text.
 // It runs in a tmux popup on the outer server and exits once an action ran.
 type Palette struct {
 	cfg *config.Config
@@ -41,6 +42,7 @@ type Palette struct {
 	notices    []notice.Notice
 
 	query          string
+	jump           bool // listing sessions and worktrees ("Jump to session…") instead of the commands
 	cursor, offset int
 	width, height  int
 
@@ -247,8 +249,8 @@ func (p *Palette) key(k tea.KeyMsg) tea.Cmd {
 			p.subBack = nil
 			return back()
 		}
-		if p.sub != nil && !p.subOnly {
-			p.sub, p.subTyped, p.query, p.cursor = nil, nil, ">", 0
+		if (p.sub != nil || p.jump) && !p.subOnly {
+			p.sub, p.subTyped, p.jump, p.query, p.cursor = nil, nil, false, "", 0
 			return nil
 		}
 		return tea.Quit
@@ -303,19 +305,21 @@ func (p *Palette) confirm(prompt string, onYes func() tea.Cmd) tea.Cmd {
 	return nil
 }
 
-// items are the matches for the query, best first. Without ">" they are
-// sessions and worktrees plus a new chat with the typed text (first when the
-// text reads like a sentence or nothing else matches); with ">" the commands.
+// items are the matches for the query, best first: the commands (a leading
+// ">", from when they needed one, is ignored), or the sessions and worktrees
+// after "Jump to session…", plus a new chat with the typed text (first when
+// nothing else matches, or a jump query reads like a sentence).
 func (p *Palette) items() []paletteItem {
-	query, commands := strings.CutPrefix(p.query, ">")
+	query, sub := p.query, false
 	var all []paletteItem
 	switch {
 	case p.sub != nil:
-		all, query, commands = p.sub, p.query, true
-	case commands:
-		all = p.commands()
-	default:
+		all, sub = p.sub, true
+	case p.jump:
 		all = p.targets()
+	default:
+		query = strings.TrimPrefix(query, ">")
+		all = p.commands()
 	}
 	query = strings.TrimSpace(query)
 	var out []paletteItem
@@ -351,7 +355,7 @@ func (p *Palette) items() []paletteItem {
 	if p.onInput == nil {
 		p.chatDir = ""
 	}
-	if commands || query == "" {
+	if sub || query == "" {
 		return out
 	}
 	if p.onInput == nil {
@@ -368,7 +372,9 @@ func (p *Palette) items() []paletteItem {
 		act:   func() tea.Cmd { return p.chat(p.cfg.ChatDir, query) },
 	}
 	chat.detail = query
-	if strings.Contains(query, " ") || len(out) == 0 {
+	// Command names hold spaces too, so only a jump query that reads like a
+	// sentence puts the chat first.
+	if (p.jump && strings.Contains(query, " ")) || len(out) == 0 {
 		return append([]paletteItem{chat}, out...)
 	}
 	return append(out, chat)
@@ -444,10 +450,15 @@ func (p *Palette) commands() []paletteItem {
 	kill := func(name string) tea.Cmd {
 		return p.confirm("kill "+name+"?", func() tea.Cmd { return killSession(p.srv, name) })
 	}
-	// The kills come first, pinned in this order: the current session's tree
-	// (the session that spawned the rest, first, then everything spawned from
-	// it), the current session, any session.
-	var items []paletteItem
+	// "Jump to session…" comes first, then the kills, pinned in this order:
+	// the current session's tree (the session that spawned the rest, first,
+	// then everything spawned from it), the current session, any session.
+	jump := cmd("Jump to session…", func() tea.Cmd {
+		p.jump, p.query, p.cursor = true, "", 0
+		return nil
+	})
+	jump.style, jump.glyph = focusStyle, focusStyle.Render("›")
+	items := []paletteItem{jump}
 	if tree, _ := sessionTree(p.current, p.sessions, p.parents); len(tree) > 1 {
 		label := fmt.Sprintf("Kill session tree (%s + %d spawned)", tree[0], len(tree)-1)
 		items = append(items, destroy(label, func() tea.Cmd {
@@ -824,6 +835,8 @@ func (p *Palette) View() string {
 		prefix := pointerStyle.Render("❯ ")
 		if p.sub != nil {
 			prefix = focusStyle.Render(p.subLabel+" ") + prefix
+		} else if p.jump {
+			prefix = focusStyle.Render("session ") + prefix
 		}
 		lines = append(lines, prefix+tailFit(p.query, w-lipgloss.Width(prefix)-1)+"█")
 	}
@@ -839,9 +852,12 @@ func (p *Palette) View() string {
 	}
 	lines = append(lines, list...)
 
-	footer := "↑↓ move · enter open · > commands · esc close"
+	footer := "↑↓ move · enter run · esc close"
+	if p.jump {
+		footer = "↑↓ move · enter open · esc back"
+	}
 	if p.chatDir != "" && len(p.cfg.Accounts) > 1 {
-		footer = "↑↓ move · enter open · tab account · > commands · esc"
+		footer = "↑↓ move · enter open · tab account · esc"
 	}
 	if p.sub != nil {
 		footer = "↑↓ move · enter pick · esc back"

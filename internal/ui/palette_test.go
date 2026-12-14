@@ -64,16 +64,47 @@ func TestPaletteKillsFirst(t *testing.T) {
 			paths:    map[string]string{"app/fix": "/tmp"},
 			current:  "app/fix",
 		}
-		for _, query := range []string{">", ">kill"} {
+		for _, query := range []string{"", ">kill"} {
 			p.query = query
+			want := c.want
+			if query == "" {
+				want = append([]string{"Jump to session…"}, want...)
+			}
 			var got []string
-			for _, it := range p.items()[:len(c.want)] {
+			for _, it := range p.items()[:len(want)] {
 				got = append(got, it.name)
 			}
-			if strings.Join(got, "|") != strings.Join(c.want, "|") {
-				t.Errorf("%s, query %q: got %q, want %q", c.name, query, got, c.want)
+			if strings.Join(got, "|") != strings.Join(want, "|") {
+				t.Errorf("%s, query %q: got %q, want %q", c.name, query, got, want)
 			}
 		}
+	}
+}
+
+func TestPaletteJump(t *testing.T) {
+	p := &Palette{
+		cfg:      &config.Config{ChatDir: "/chats"},
+		sessions: map[string]bool{"api": true, "notes": true},
+		repos:    []git.Repo{{Name: "api", Path: "/src/api", Worktrees: []git.Worktree{{Path: "/src/api", Branch: "main", Main: true}}}},
+	}
+	if items := p.items(); items[0].name != "Jump to session…" {
+		t.Fatalf("first command = %q", items[0].name)
+	}
+	p.key(tea.KeyMsg{Type: tea.KeyEnter})
+	var names []string
+	for _, it := range p.items() {
+		names = append(names, it.name)
+	}
+	if !p.jump || !slices.Equal(names, []string{"api", "notes"}) {
+		t.Fatalf("jump %v, items %q", p.jump, names)
+	}
+	p.query = "fix the login"
+	if items := p.items(); items[0].name != "Ask Claude" {
+		t.Errorf("sentence: first item %q", items[0].name)
+	}
+	p.key(tea.KeyMsg{Type: tea.KeyEsc})
+	if p.jump || p.query != "" {
+		t.Errorf("esc: jump %v, query %q", p.jump, p.query)
 	}
 }
 
@@ -89,7 +120,7 @@ func TestPaletteRoutineRuns(t *testing.T) {
 			{Routine: "inbox", Start: t0, Error: "boom"},
 		},
 	}
-	p.query = ">routine"
+	p.query = "routine"
 	var names []string
 	for _, it := range p.items() {
 		names = append(names, it.name)
@@ -119,7 +150,7 @@ func TestPaletteChatInRepo(t *testing.T) {
 		sessions: map[string]bool{},
 		repos:    []git.Repo{{Name: "api", Path: "/src/api"}, {Name: "web", Path: "/src/web"}},
 	}
-	p.query = ">chat in repo"
+	p.query = "chat in repo"
 	items := p.items()
 	if len(items) == 0 || items[0].name != "New chat in repo…" {
 		t.Fatalf("items = %v", items)
@@ -171,7 +202,7 @@ func TestPaletteNewProject(t *testing.T) {
 		cfg:      &config.Config{Roots: config.Roots{"/src", "/work"}},
 		sessions: map[string]bool{},
 	}
-	p.query = ">new project"
+	p.query = "new project"
 	items := p.items()
 	if len(items) == 0 || items[0].name != "New project…" {
 		t.Fatalf("items = %v", items)
