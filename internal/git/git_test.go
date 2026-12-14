@@ -223,3 +223,39 @@ func TestClone(t *testing.T) {
 		t.Error("cloned over an existing folder")
 	}
 }
+
+func TestIsGitHubShorthand(t *testing.T) {
+	for url, want := range map[string]bool{
+		"me/api":                    true,
+		"me/api.git":                true,
+		"git@github.com:me/api.git": false,
+		"https://github.com/me/api": false,
+		"./me/api":                  false,
+		"~/src/api":                 false,
+		"/src/api":                  false,
+		"a/b/c":                     false,
+		"api":                       false,
+	} {
+		if got := IsGitHubShorthand(url); got != want {
+			t.Errorf("IsGitHubShorthand(%q) = %v, want %v", url, got, want)
+		}
+	}
+}
+
+func TestCloneShorthandUsesGh(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(bin, "args")
+	stub := "#!/bin/sh\necho \"$@\" > " + log + "\nmkdir -p \"$4\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dst := filepath.Join(t.TempDir(), "api")
+	if err := Clone("me/api", dst); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(log)
+	if want := "repo clone me/api " + dst + " -- --quiet\n"; string(got) != want {
+		t.Errorf("gh args %q, want %q", got, want)
+	}
+}

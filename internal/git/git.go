@@ -272,18 +272,35 @@ func Init(path string) error {
 	return nil
 }
 
-// Clone clones url into path, refusing a path that exists like Init. Git
-// never prompts for credentials: nothing could answer it.
+// Clone clones url into path, refusing a path that exists like Init. A
+// GitHub "owner/repo" goes through `gh repo clone`, with gh's auth and
+// protocol; anything else (git@host:…, https://…, a local path) through git.
+// Git never prompts for credentials: nothing could answer it.
 func Clone(url, path string) error {
 	if _, err := os.Stat(path); err == nil {
 		return &cmdError{path + " already exists"}
 	}
 	cmd := exec.Command("git", "clone", "--quiet", url, path)
+	if IsGitHubShorthand(url) {
+		cmd = exec.Command("gh", "repo", "clone", url, path, "--", "--quiet")
+	}
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return &cmdError{strings.TrimSpace(string(out))}
 	}
 	return nil
+}
+
+// IsGitHubShorthand: url is "owner/repo", not a URL, an scp-like
+// git@host:path or a path that exists locally.
+func IsGitHubShorthand(url string) bool {
+	owner, repo, ok := strings.Cut(url, "/")
+	if !ok || owner == "" || repo == "" || strings.ContainsAny(url, ": \\") || strings.Contains(repo, "/") ||
+		strings.HasPrefix(owner, ".") || strings.HasPrefix(owner, "~") {
+		return false
+	}
+	_, err := os.Stat(url)
+	return err != nil
 }
 
 // CloneName is the folder git clone would pick for url: its last path

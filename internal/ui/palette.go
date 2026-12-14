@@ -540,13 +540,15 @@ func (p *Palette) commands() []paletteItem {
 				return p.askFor("new project in "+tildePath(root), "", func(name string) tea.Cmd { return p.newProject(root, name, "") })
 			}},
 			{name: "Clone repo", glyph: dimStyle.Render("›"), act: func() tea.Cmd {
-				return p.askFor("clone URL into "+tildePath(root), "", func(url string) tea.Cmd {
+				p.askFor("clone URL into "+tildePath(root), "", func(url string) tea.Cmd {
 					url = strings.TrimSpace(url)
 					if url == "" {
 						return nil
 					}
 					return p.askFor("folder in "+tildePath(root), git.CloneName(url), func(name string) tea.Cmd { return p.newProject(root, name, url) })
 				})
+				p.askHint = "owner/repo (via gh) or a git URL"
+				return nil
 			}},
 		})
 	}
