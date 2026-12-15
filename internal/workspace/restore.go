@@ -3,10 +3,12 @@ package workspace
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"orchard/internal/config"
 	"orchard/internal/inbox"
@@ -26,15 +28,46 @@ type SavedSession struct {
 	Model  string `json:"model,omitempty"` // spawn --model, over the agent's
 }
 
+// SnapshotBackups is how many earlier snapshots SaveSnapshot keeps.
+const SnapshotBackups = 3
+
 // snapshotFile lives in the state dir, not the runtime dir with the status
-// files, so it survives a reboot.
-func snapshotFile(socket string) string {
-	return filepath.Join(config.StateDir(), "sessions", url.PathEscape(socket)+".json")
+// files, so it survives a reboot. n > 0 is the nth backup, newest first.
+func snapshotFile(socket string, n int) string {
+	name := url.PathEscape(socket)
+	if n > 0 {
+		name += fmt.Sprintf(".%d", n)
+	}
+	return filepath.Join(config.StateDir(), "sessions", name+".json")
+}
+
+// rotateSnapshots moves the current snapshot to backup 1, shifting the
+// older ones down and dropping the last.
+func rotateSnapshots(socket string) {
+	for n := SnapshotBackups; n > 0; n-- {
+		_ = os.Rename(snapshotFile(socket, n-1), snapshotFile(socket, n))
+	}
+}
+
+// dropsSessions: next lacks a session prev had. Only then is prev worth a
+// backup; a crash or a fresh server would otherwise overwrite it with less.
+func dropsSessions(prev, next []SavedSession) bool {
+	kept := map[string]bool{}
+	for _, s := range next {
+		kept[s.Name] = true
+	}
+	for _, s := range prev {
+		if !kept[s.Name] {
+			return true
+		}
+	}
+	return false
 }
 
 // SaveSnapshot records srv's sessions for Restore. While the server is down
 // it keeps the last snapshot: that is the state to bring back. Routine
-// sessions are left out, since they close themselves once done.
+// sessions are left out, since they close themselves once done. A snapshot
+// that loses sessions first moves the previous one to a backup.
 func SaveSnapshot(srv tmux.Server) error {
 	out, err := srv.Output("list-sessions", "-F", "#{session_name}\t#{session_path}")
 	if err != nil {
@@ -62,9 +95,15 @@ func SaveSnapshot(srv tmux.Server) error {
 		saved = append(saved, s)
 	}
 	data, _ := json.MarshalIndent(saved, "", "  ")
-	path := snapshotFile(srv.Socket)
-	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
-		return nil
+	path := snapshotFile(srv.Socket, 0)
+	if old, err := os.ReadFile(path); err == nil {
+		if bytes.Equal(old, data) {
+			return nil
+		}
+		var prev []SavedSession
+		if json.Unmarshal(old, &prev) == nil && dropsSessions(prev, saved) {
+			rotateSnapshots(srv.Socket)
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -76,24 +115,46 @@ func SaveSnapshot(srv tmux.Server) error {
 	return os.Rename(tmp, path)
 }
 
-// LoadSnapshot is the last SaveSnapshot of socket.
-func LoadSnapshot(socket string) []SavedSession {
+// LoadSnapshot is the last SaveSnapshot of socket (n = 0), or its nth
+// backup.
+func LoadSnapshot(socket string, n int) []SavedSession {
 	var saved []SavedSession
-	data, err := os.ReadFile(snapshotFile(socket))
+	data, err := os.ReadFile(snapshotFile(socket, n))
 	if err == nil {
 		_ = json.Unmarshal(data, &saved)
 	}
 	return saved
 }
 
-// Restore recreates the snapshot's sessions missing from srv, resuming the
-// Claude conversation of each where one was recorded (the other Claude
-// windows get a plain shell rather than a fresh Claude). Sessions whose
-// folder is gone are skipped. Returns the names it created.
-func Restore(cfg *config.Config, srv tmux.Server) ([]string, error) {
+// Snapshot describes a saved snapshot: N as LoadSnapshot takes it.
+type Snapshot struct {
+	N        int
+	Saved    time.Time
+	Sessions []SavedSession
+}
+
+// Snapshots lists the snapshot of socket and its backups, newest first.
+func Snapshots(socket string) []Snapshot {
+	var list []Snapshot
+	for n := 0; n <= SnapshotBackups; n++ {
+		fi, err := os.Stat(snapshotFile(socket, n))
+		if err != nil {
+			continue
+		}
+		list = append(list, Snapshot{N: n, Saved: fi.ModTime(), Sessions: LoadSnapshot(socket, n)})
+	}
+	return list
+}
+
+// Restore recreates the sessions of snapshot n (0 = the last, see
+// LoadSnapshot) missing from srv, resuming the Claude conversation of each
+// where one was recorded (the other Claude windows get a plain shell rather
+// than a fresh Claude). Sessions whose folder is gone are skipped. Returns
+// the names it created.
+func Restore(cfg *config.Config, srv tmux.Server, n int) ([]string, error) {
 	var restored []string
 	running := srv.Sessions()
-	for _, s := range LoadSnapshot(srv.Socket) {
+	for _, s := range LoadSnapshot(srv.Socket, n) {
 		if running[s.Name] {
 			continue
 		}

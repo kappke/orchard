@@ -63,7 +63,7 @@ func TestSnapshotRestore(t *testing.T) {
 	_ = os.RemoveAll(status.Dir())
 	_ = os.RemoveAll(gone)
 
-	restored, err := Restore(cfg, srv)
+	restored, err := Restore(cfg, srv, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,69 @@ func TestSnapshotRestore(t *testing.T) {
 	if m, _ := inbox.LoadMeta(status.Key("work", "child")); m.Parent != "work/api" || m.Branch != "feat" || m.Agent != "reviewer" {
 		t.Errorf("child meta = %+v", m)
 	}
-	if again, _ := Restore(cfg, srv); len(again) != 0 {
+	if again, _ := Restore(cfg, srv, 0); len(again) != 0 {
 		t.Errorf("second restore created %v", again)
+	}
+}
+
+func TestSnapshotBackups(t *testing.T) {
+	e := testenv.New(t)
+	srv := tmux.Server{Socket: "work"}
+	names := func(n int) string {
+		var got []string
+		for _, s := range LoadSnapshot("work", n) {
+			if s.Name != "home" {
+				got = append(got, s.Name)
+			}
+		}
+		return strings.Join(got, " ")
+	}
+	save := func() {
+		t.Helper()
+		if err := SaveSnapshot(srv); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func(name string) {
+		t.Helper()
+		if err := create(srv, name, e.Home, config.Account{Dir: "~/.claude"}, []config.Window{{Name: "term"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// home stays open: the server exits with its last session.
+	open("home")
+	open("a")
+	open("b")
+	save()
+	// New sessions and changed conversations overwrite without a backup.
+	open("c")
+	_ = status.Save(status.Key("work", "a"), status.State{State: status.Idle, Claude: "c-a"})
+	save()
+	if got := names(1); got != "" {
+		t.Fatalf("backup after a session was added: %q", got)
+	}
+	// Losing sessions keeps the previous snapshot, up to SnapshotBackups.
+	for _, gone := range []string{"c", "b", "a"} {
+		_ = srv.Run("kill-session", "-t", "="+gone)
+		if gone == "a" {
+			open("fresh")
+		}
+		save()
+	}
+	if got := names(0) + " | " + names(1) + " | " + names(2) + " | " + names(3); got != "fresh | a | a b | a b c" {
+		t.Fatalf("snapshots = %q", got)
+	}
+	_ = srv.Run("kill-session", "-t", "=fresh")
+	open("again")
+	save()
+	if got := names(3); got != "a b" {
+		t.Fatalf("oldest backup = %q, want the oldest dropped", got)
+	}
+	if snaps := Snapshots("work"); len(snaps) != SnapshotBackups+1 || snaps[3].N != 3 {
+		t.Fatalf("Snapshots = %+v", snaps)
+	}
+	if restored, err := Restore(&config.Config{}, srv, 3); err != nil || strings.Join(restored, " ") != "a b" {
+		t.Fatalf("restore from backup 3 = %v, %v", restored, err)
 	}
 }

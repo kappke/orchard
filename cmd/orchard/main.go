@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,9 +37,11 @@ const usage = `orchard — tmux project/worktree sidebar
                            allow rules for the agent commands, orchard-delegate skill
                            (orchard does this by itself on every start)
   orchard uninstall        remove all of that again
-  orchard restore          recreate the saved sessions missing from the work server,
+  orchard restore [<n>]    recreate the saved sessions missing from the work server,
                            resuming their Claude conversations (automatic when
-                           orchard starts a fresh work server)
+                           orchard starts a fresh work server); <n> picks one of
+                           the 3 earlier snapshots, kept each time sessions vanish
+  orchard restore --list   the saved snapshots and their sessions
   orchard update [<dir>]   git pull the clone orchard was built from and rebuild
                            it in place of this binary
 
@@ -226,7 +229,18 @@ func run(args []string) error {
 		}
 		return workspace.RenameChat(cfg, args[1], args[2], args[3])
 	case "restore":
-		restored, err := workspace.Restore(cfg, tmux.Server{Socket: cfg.Socket})
+		if len(args) == 2 && args[1] == "--list" {
+			listSnapshots(cfg.Socket)
+			return nil
+		}
+		n := 0
+		if len(args) == 2 {
+			n, err = strconv.Atoi(args[1])
+		}
+		if len(args) > 2 || err != nil || n < 0 || n > workspace.SnapshotBackups {
+			return fmt.Errorf("usage: orchard restore [--list | <0-%d>]", workspace.SnapshotBackups)
+		}
+		restored, err := workspace.Restore(cfg, tmux.Server{Socket: cfg.Socket}, n)
 		for _, name := range restored {
 			fmt.Println("restored", name)
 		}
@@ -373,4 +387,18 @@ func readText(text, file string) (string, error) {
 		return string(data), err
 	}
 	return text, nil
+}
+
+func listSnapshots(socket string) {
+	snaps := workspace.Snapshots(socket)
+	if len(snaps) == 0 {
+		fmt.Println("no snapshots")
+	}
+	for _, snap := range snaps {
+		names := make([]string, len(snap.Sessions))
+		for i, s := range snap.Sessions {
+			names[i] = s.Name
+		}
+		fmt.Printf("%d  %s  %d sessions: %s\n", snap.N, snap.Saved.Format("2006-01-02 15:04"), len(names), strings.Join(names, ", "))
+	}
 }

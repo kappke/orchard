@@ -127,7 +127,7 @@ func create(cfg *config.Config, outer tmux.Server) error {
 			return err
 		}
 		// A fresh work server: bring back what the last one ran.
-		if _, err := workspace.Restore(cfg, inner); err != nil {
+		if _, err := workspace.Restore(cfg, inner, 0); err != nil {
 			fmt.Fprintln(os.Stderr, "orchard: restoring sessions:", err)
 		}
 	}
