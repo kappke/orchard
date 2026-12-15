@@ -57,9 +57,11 @@ type row struct {
 	dir     string // folder path relative to root, for folder rows
 	session string // name of a session outside any repo (sessions panel only)
 	guide   string // tree connectors drawn before the row (├── , │   , …)
+	more    int    // sleeping sessions folded under this sleeping root
+	divider bool   // the line between running and sleeping sessions
 }
 
-func (r row) isDir() bool { return r.repo < 0 && r.session == "" }
+func (r row) isDir() bool { return r.repo < 0 && r.session == "" && !r.divider }
 
 type (
 	reposMsg     []git.Repo
@@ -654,16 +656,18 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 func (m *Model) sessionKey(k tea.KeyMsg) (tea.Cmd, bool) {
 	order, cursor, _ := m.sessionList(m.panel)
 	selected := func() (row, bool) {
-		if *cursor < 0 || *cursor >= len(order) {
+		if *cursor < 0 || *cursor >= len(order) || order[*cursor].divider {
 			return row{}, false
 		}
 		return order[*cursor], true
 	}
+	step := 1
 	switch k.String() {
 	case "j", "down":
 		*cursor++
 	case "k", "up":
 		*cursor--
+		step = -1
 	case "g", "home":
 		*cursor = 0
 	case "G", "end":
@@ -689,7 +693,12 @@ func (m *Model) sessionKey(k tea.KeyMsg) (tea.Cmd, bool) {
 		if r, ok := selected(); ok {
 			name := m.sessionNameOf(r)
 			if m.sleeping[name] {
-				m.confirm("forget sleeping "+name+"? (it won't come back)", func() tea.Cmd { return m.forgetSleeping(name) })
+				tree := subtree(name, m.sleeping, m.parents)
+				question := "forget sleeping " + name + "? (it won't come back)"
+				if len(tree) > 1 {
+					question = fmt.Sprintf("forget sleeping %s and %d under it? (they won't come back)", name, len(tree)-1)
+				}
+				m.confirm(question, func() tea.Cmd { return m.forgetSleeping(tree...) })
 				break
 			}
 			question := "kill " + name + "?"
@@ -712,7 +721,17 @@ func (m *Model) sessionKey(k tea.KeyMsg) (tea.Cmd, bool) {
 	case "q", "ctrl+c", "Q", "?", "<", ">", "alt+up", "alt+down", "r", "n", "N", "z", "tab", "1", "2", "3", "4", "5":
 		return nil, false
 	}
-	*cursor = min(max(*cursor, 0), max(len(order)-1, 0))
+	clamp := func() { *cursor = min(max(*cursor, 0), max(len(order)-1, 0)) }
+	clamp()
+	// The divider is never selected: step over it, or off it when it is
+	// the edge.
+	for range 2 {
+		if *cursor < len(order) && order[*cursor].divider {
+			*cursor += step
+			clamp()
+			step = -step
+		}
+	}
 	return nil, true
 }
 
@@ -779,7 +798,29 @@ func (m *Model) agentOrder() []row {
 			order = append(order, r)
 		}
 	}
-	return nestSessions(order, m.sessionNameOf, m.parents)
+	return m.sleepLast(order)
+}
+
+// sleepLast nests the running sessions of order, then, after a divider,
+// lists each sleeping tree as its root alone, with how many it folds.
+func (m *Model) sleepLast(order []row) []row {
+	var awake, asleep []row
+	for _, r := range order {
+		name := m.sessionNameOf(r)
+		switch {
+		case !m.sleeping[name]:
+			awake = append(awake, r)
+		case !m.sleeping[m.parents[name]]:
+			r.more = len(subtree(name, m.sleeping, m.parents)) - 1
+			asleep = append(asleep, r)
+		}
+	}
+	out := nestSessions(awake, m.sessionNameOf, m.parents)
+	if len(asleep) == 0 {
+		return out
+	}
+	out = append(out, row{repo: -1, wt: -1, divider: true})
+	return append(out, asleep...)
 }
 
 // agentLabel is how [1] Agents names a session: an agent's chat by the
@@ -984,7 +1025,7 @@ func (m *Model) sessionOrder() []row {
 			order = append(order, r)
 		}
 	}
-	return nestSessions(order, m.sessionNameOf, m.parents)
+	return m.sleepLast(order)
 }
 
 // runningSessions is every running session, repo sessions first, unnested,
@@ -1001,6 +1042,18 @@ func (m *Model) runningSessions() []row {
 		for j, wt := range repo.Worktrees {
 			if m.listed(tmux.SessionName(repo.Name, wt)) {
 				order = append(order, row{repo: r.repo, wt: j})
+			}
+		}
+	}
+	// A repo hidden from [3] still shows while it has a session running,
+	// not once that session sleeps: list those sleeping sessions anyway.
+	for i, repo := range m.repos {
+		if seen[i] {
+			continue
+		}
+		for j, wt := range repo.Worktrees {
+			if m.sleeping[tmux.SessionName(repo.Name, wt)] {
+				order = append(order, row{repo: i, wt: j})
 			}
 		}
 	}
@@ -1024,6 +1077,9 @@ func (m *Model) runningSessions() []row {
 func (m *Model) listed(name string) bool { return m.sessions[name] || m.sleeping[name] }
 
 func (m *Model) sessionNameOf(r row) string {
+	if r.divider {
+		return ""
+	}
 	if r.session != "" {
 		return r.session
 	}
@@ -1165,10 +1221,10 @@ func (m *Model) sleep(name string) tea.Cmd {
 
 func (m *Model) wake(name string) tea.Cmd { return wakeSession(m.cfg, m.srv, name) }
 
-func (m *Model) forgetSleeping(name string) tea.Cmd {
+func (m *Model) forgetSleeping(names ...string) tea.Cmd {
 	socket := m.srv.Socket
 	return func() tea.Msg {
-		return doneMsg{msg: "forgot " + name, err: workspace.ForgetSleeping(socket, name)}
+		return doneMsg{msg: "forgot " + strings.Join(names, ", "), err: workspace.ForgetSleeping(socket, names...)}
 	}
 }
 
@@ -2004,8 +2060,14 @@ func (m *Model) renderRow(r row, sel highlight, w int) string {
 }
 
 func (m *Model) renderSession(r row, label string, sel highlight, w int) string {
+	if r.divider {
+		return dimStyle.Render(fillRule(" asleep ", w))
+	}
 	name := m.sessionNameOf(r)
-	right := m.sessionBadges(name, w, !m.listed(m.parents[name]))
+	right := m.sessionBadges(name, w, !m.listed(m.parents[name]) || (m.sleeping[name] && !m.sleeping[m.parents[name]]))
+	if r.more > 0 {
+		right += " " + dimStyle.Render(fmt.Sprintf("+%d", r.more))
+	}
 	gw := lipgloss.Width(r.guide)
 	label = truncate(label, w-gw-2-lipgloss.Width(right))
 	switch {
@@ -2015,6 +2077,12 @@ func (m *Model) renderSession(r row, label string, sel highlight, w int) string 
 		label = dimStyle.Render(label)
 	}
 	return fill(dimStyle.Render(r.guide)+m.glyph(name)+" "+label, right, w, sel)
+}
+
+// fillRule centers label in a ─ rule w wide.
+func fillRule(label string, w int) string {
+	side := max(w-lipgloss.Width(label), 0)
+	return strings.Repeat("─", side/2) + label + strings.Repeat("─", side-side/2)
 }
 
 // sessionBadges: unread messages and, with showParent, the session that

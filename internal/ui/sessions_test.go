@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	tea "github.com/charmbracelet/bubbletea"
 	"orchard/internal/ports"
 	"orchard/internal/tmux"
@@ -187,5 +188,63 @@ func TestFoldPanels(t *testing.T) {
 	m.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'4'}})
 	if m.folded[prPanel] || len(loadFolded()) != 0 {
 		t.Errorf("4 didn't unfold [4]: %v", m.folded)
+	}
+}
+
+func TestSleepingLast(t *testing.T) {
+	m := &Model{
+		cfg:      &config.Config{},
+		sessions: map[string]bool{"a": true, "z": true},
+		sleeping: map[string]bool{"b": true, "b/1": true, "b/2": true, "c": true, "z/kid": true},
+		parents:  map[string]string{"b/1": "b", "b/2": "b/1", "z/kid": "z"},
+		scanned:  true,
+		width:    40,
+	}
+	order := m.sessionOrder()
+	var names []string
+	for _, r := range order {
+		switch {
+		case r.divider:
+			names = append(names, "--")
+		case r.more > 0:
+			names = append(names, fmt.Sprintf("%s+%d", m.sessionNameOf(r), r.more))
+		default:
+			names = append(names, m.sessionNameOf(r))
+		}
+	}
+	// A sleeping child of a running session is a sleeping tree of its own.
+	if got := strings.Join(names, " "); got != "a z -- b+2 c z/kid" {
+		t.Fatalf("order = %q", got)
+	}
+	if line := m.renderSession(order[3], "b", noCursor, 40); !strings.HasSuffix(strings.TrimRight(line, " "), "+2") {
+		t.Errorf("folded tree row = %q", line)
+	}
+	if line := m.renderSession(order[5], "z/kid", noCursor, 40); !strings.Contains(line, "↳z") {
+		t.Errorf("sleeping child of a running session = %q", line)
+	}
+
+	// A sleeping session of a repo hidden from [3] (not picked, and no
+	// session running to show it) is still listed.
+	m.repos = []git.Repo{{Name: "app", Path: "/r/app", Worktrees: []git.Worktree{{Path: "/r/app", Main: true}}}, {Name: "web", Path: "/r/web", Worktrees: []git.Worktree{{Path: "/r/web", Main: true}}}}
+	m.picked = map[string]bool{"/r/web": true}
+	m.sleeping["app"] = true
+	var listed []string
+	for _, r := range m.sessionOrder() {
+		listed = append(listed, m.sessionNameOf(r))
+	}
+	if !strings.Contains(strings.Join(listed, " "), " app") {
+		t.Errorf("sleeping session of a hidden repo not listed: %q", listed)
+	}
+	delete(m.sleeping, "app")
+	m.repos, m.picked = nil, nil
+
+	m.panel, m.sessCursor = sessionsPanel, 1
+	m.sessionKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	if m.sessCursor != 3 {
+		t.Errorf("j from z: cursor %d, want 3 (over the divider)", m.sessCursor)
+	}
+	m.sessionKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
+	if m.sessCursor != 1 {
+		t.Errorf("k from b: cursor %d, want 1", m.sessCursor)
 	}
 }
