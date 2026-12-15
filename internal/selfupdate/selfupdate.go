@@ -96,6 +96,13 @@ func Run(dir string, w io.Writer) error {
 	}
 	save(s)
 	if err == nil {
+		// The new binary, since the skill and hooks it installs are embedded
+		// in it; a failure here leaves the old ones, not a failed update.
+		install := exec.Command(out, "install")
+		install.Stdout, install.Stderr = w, w
+		if ierr := install.Run(); ierr != nil {
+			fmt.Fprintln(w, "orchard: install:", ierr)
+		}
 		// After saving: the restarted bars read the outcome on start.
 		if rerr := launch.Reload(out); rerr != nil {
 			fmt.Fprintln(w, "orchard: restarting the sidebar:", rerr)
