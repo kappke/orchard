@@ -57,6 +57,7 @@ confirm_default_yes = false  # true: enter answers yes to confirmations (kill se
 # schedule = "30 8 * * 1-5"
 # dir = "~/notes"
 # brief_file = "~/notes/morning.md"
+# model = "haiku"            # optional: claude --model (over the agent's)
 
 # Agents: named Claude roles, each with its chat session agent/<name> always
 # open in the sidebar's [1] Agents panel (in `dir`, default chat_dir).

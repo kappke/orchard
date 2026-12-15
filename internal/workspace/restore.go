@@ -23,6 +23,7 @@ type SavedSession struct {
 	Parent string `json:"parent,omitempty"`     // session that spawned it
 	Branch string `json:"branch,omitempty"`
 	Agent  string `json:"agent,omitempty"` // [[agents]] name it was spawned as
+	Model  string `json:"model,omitempty"` // spawn --model, over the agent's
 }
 
 // snapshotFile lives in the state dir, not the runtime dir with the status
@@ -53,7 +54,7 @@ func SaveSnapshot(srv tmux.Server) error {
 				continue
 			}
 			s.Parent = meta.ParentName(ids)
-			s.Branch, s.Agent = meta.Branch, meta.Agent
+			s.Branch, s.Agent, s.Model = meta.Branch, meta.Agent, meta.Model
 		}
 		if st, ok := status.Read(key); ok {
 			s.Claude, s.Config = st.Claude, st.Config
@@ -106,7 +107,7 @@ func Restore(cfg *config.Config, srv tmux.Server) ([]string, error) {
 		restored = append(restored, s.Name)
 		key := status.Key(srv.Socket, s.Name)
 		if _, ok := inbox.LoadMeta(key); !ok && (s.Parent != "" || s.Agent != "") {
-			meta := inbox.Meta{Branch: s.Branch, Agent: s.Agent}
+			meta := inbox.Meta{Branch: s.Branch, Agent: s.Agent, Model: s.Model}
 			if s.Parent != "" {
 				meta.Parent = status.Key(srv.Socket, s.Parent)
 			}
@@ -117,18 +118,23 @@ func Restore(cfg *config.Config, srv tmux.Server) ([]string, error) {
 }
 
 // claudeCmd resumes the conversation, as its agent when that is still
-// configured: --resume doesn't keep an appended system prompt.
+// configured and on the model it was spawned with: --resume keeps neither
+// an appended system prompt nor --model.
 func (s SavedSession) claudeCmd(cfg *config.Config) string {
 	if s.Claude == "" {
 		return ""
 	}
 	cmd := "claude --resume " + ShellQuote(s.Claude)
+	flags := ModelFlag(s.Model)
 	if a, ok := cfg.Agent(s.Agent); ok && s.Agent != "" {
-		if flags, err := AgentFlags(a); err == nil {
-			cmd += flags
+		if s.Model != "" {
+			a.Model = s.Model
+		}
+		if f, err := AgentFlags(a); err == nil {
+			flags = f
 		}
 	}
-	return cmd
+	return cmd + flags
 }
 
 // account is the recorded CLAUDE_CONFIG_DIR, else the folder's account from

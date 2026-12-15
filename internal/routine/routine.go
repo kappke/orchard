@@ -45,7 +45,7 @@ func spawn(cfg *config.Config, out io.Writer, r config.Routine, now time.Time) (
 		}
 		brief = string(data)
 	}
-	opts := delegate.SpawnOpts{Brief: brief, Routine: r.Name, Agent: r.Agent}
+	opts := delegate.SpawnOpts{Brief: brief, Routine: r.Name, Agent: r.Agent, Model: r.Model}
 	if r.Repo == "" {
 		opts.Dir, opts.Session = r.Dir, "routine/"+r.Name
 	} else {

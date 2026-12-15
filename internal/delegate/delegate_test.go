@@ -392,6 +392,37 @@ func TestNoticeFromRoutineSession(t *testing.T) {
 	}
 }
 
+func TestSpawnModel(t *testing.T) {
+	f := setup(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	f.o.Cfg.Agents = []config.Agent{{Name: "reviewer", Prompt: "You review code.", Model: "opus", Dir: filepath.Join(f.Home, "chats")}}
+	f.Inside(socket, f.Session(socket, "lead", "cat"))
+	if _, err := f.o.Spawn(SpawnOpts{Session: "quick", Dir: f.Home, Model: "haiku", Brief: "quick task"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.o.Spawn(SpawnOpts{Agent: "reviewer", Model: "sonnet", Brief: "review task"}); err != nil {
+		t.Fatal(err)
+	}
+	if meta, _ := inbox.LoadMeta(key("quick")); meta.Model != "haiku" {
+		t.Errorf("meta = %+v", meta)
+	}
+	run := func(text string) string {
+		for _, r := range f.ClaudeRuns() {
+			if strings.Contains(r, text) {
+				return r
+			}
+		}
+		return ""
+	}
+	testenv.WaitFor(t, 3*time.Second, "the Claudes to start", func() bool { return len(f.ClaudeRuns()) == 3 })
+	if r := run("quick task"); !strings.Contains(r, "--model haiku") {
+		t.Errorf("plain spawn run = %q", r)
+	}
+	if r := run("review task"); !strings.Contains(r, "--model sonnet") || strings.Contains(r, "--model opus") {
+		t.Errorf("agent task run = %q", r)
+	}
+}
+
 func TestSpawnAgentTask(t *testing.T) {
 	f := setup(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")

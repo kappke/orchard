@@ -19,6 +19,7 @@ You run inside an orchard tmux session: one session per repo worktree, each with
    - Each spawn creates a new worktree on `<branch>`. Use the same branch name across repos for one feature.
    - Use `--here` instead of `--branch` only when the user asks for the repo's main checkout.
    - If the session already exists, the brief is delivered to it as a message.
+   - Add `--model <opus|sonnet|haiku|full id>` only when the user asks for a model; otherwise leave it out (default model, or the agent's).
 3. **Write briefs that stand alone.** The other Claude sees only the brief, not this conversation. Include:
    - the goal, and why it is needed
    - the exact contract shared with other repos (endpoint names, payloads, types, config keys), copied verbatim

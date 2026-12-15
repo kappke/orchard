@@ -46,6 +46,7 @@ func TestSnapshotRestore(t *testing.T) {
 	_ = status.Save(status.Key("work", "api"), status.State{State: status.Idle, Claude: "c-api"})
 	_ = status.Save(status.Key("work", "child"), status.State{State: status.Idle, Claude: "c-child", Config: "/cfg/work"})
 	_ = status.Save(status.Key("work", "kiosk"), status.State{State: status.Idle, Claude: "c-kiosk"})
+	_ = inbox.SaveMeta(status.Key("work", "kiosk"), inbox.Meta{Model: "haiku"})
 	_ = inbox.SaveMeta(status.Key("work", "child"), inbox.Meta{Parent: status.Key("work", "api"), Branch: "feat", Agent: "reviewer"})
 	_ = inbox.SaveMeta(status.Key("work", "nightly"), inbox.Meta{Routine: "nightly"})
 	if err := SaveSnapshot(srv); err != nil {
@@ -70,7 +71,7 @@ func TestSnapshotRestore(t *testing.T) {
 		t.Fatalf("restored %q", got)
 	}
 	testenv.WaitFor(t, 5*time.Second, "the Claudes to resume", func() bool { return len(e.ClaudeRuns()) == 3 })
-	if got := strings.Join(e.ClaudeRuns(), " | "); !strings.Contains(got, "--resume c-api") || !strings.Contains(got, "--resume c-child --append-system-prompt You review code.") {
+	if got := strings.Join(e.ClaudeRuns(), " | "); !strings.Contains(got, "--resume c-api") || !strings.Contains(got, "--resume c-child --append-system-prompt You review code.") || !strings.Contains(got, "--resume c-kiosk --model haiku") {
 		t.Fatalf("claude runs = %q", got)
 	}
 	env, _ := srv.Output("show-environment", "-t", "=child", "CLAUDE_CONFIG_DIR")

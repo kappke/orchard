@@ -90,6 +90,7 @@ type Routine struct {
 	Brief     string `toml:"brief,omitempty"`
 	BriefFile string `toml:"brief_file,omitempty"`
 	Agent     string `toml:"agent,omitempty"`
+	Model     string `toml:"model,omitempty"`
 }
 
 // Routine returns the routine called name.

@@ -101,6 +101,7 @@ type Meta struct {
 	Brief    string    `json:"brief"` // path of the brief file
 	Routine  string    `json:"routine,omitempty"`
 	Agent    string    `json:"agent,omitempty"` // [[agents]] name it runs as
+	Model    string    `json:"model,omitempty"` // spawn --model, over the agent's
 	Created  time.Time `json:"created"`
 }
 

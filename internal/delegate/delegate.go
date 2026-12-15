@@ -65,6 +65,7 @@ type SpawnOpts struct {
 	// session's folder unless Repo or Dir says otherwise, and replying to
 	// the caller.
 	Agent string
+	Model string // claude --model; overrides the agent's
 }
 
 // target is where a spawned Claude works.
@@ -95,13 +96,16 @@ func (o *Orchard) Spawn(opts SpawnOpts) (Spawned, error) {
 		requester = o.caller()
 	}
 	parent := requester
-	agentFlags := ""
+	flags := workspace.ModelFlag(opts.Model)
 	if opts.Agent != "" {
 		a, err := workspace.LookupAgent(o.Cfg, opts.Agent)
 		if err != nil {
 			return Spawned{}, err
 		}
-		if agentFlags, err = workspace.AgentFlags(a); err != nil {
+		if opts.Model != "" {
+			a.Model = opts.Model
+		}
+		if flags, err = workspace.AgentFlags(a); err != nil {
 			return Spawned{}, err
 		}
 		if parent, err = workspace.EnsureAgent(o.Cfg, o.Srv, a); err != nil {
@@ -132,11 +136,11 @@ func (o *Orchard) Spawn(opts SpawnOpts) (Spawned, error) {
 	if err != nil {
 		return spawned, err
 	}
-	cmd := "claude" + agentFlags + " \"$(cat " + workspace.ShellQuote(briefPath) + ")\""
+	cmd := "claude" + flags + " \"$(cat " + workspace.ShellQuote(briefPath) + ")\""
 	if _, err := workspace.EnsureWith(o.Cfg, o.Srv, t.session, t.dir, t.acct, cmd); err != nil {
 		return spawned, err
 	}
-	meta := inbox.Meta{Branch: t.branch, Brief: briefPath, Created: time.Now(), Routine: opts.Routine, Agent: opts.Agent}
+	meta := inbox.Meta{Branch: t.branch, Brief: briefPath, Created: time.Now(), Routine: opts.Routine, Agent: opts.Agent, Model: opts.Model}
 	if parent != "" {
 		meta.Parent, meta.ParentID = o.key(parent), o.Srv.SessionID(parent)
 	}
@@ -162,6 +166,9 @@ func (o *Orchard) Spawn(opts SpawnOpts) (Spawned, error) {
 	}
 	if opts.Agent != "" {
 		fmt.Fprintf(o.Out, "  agent:    %s\n", opts.Agent)
+	}
+	if opts.Model != "" {
+		fmt.Fprintf(o.Out, "  model:    %s\n", opts.Model)
 	}
 	fmt.Fprintf(o.Out, "  account:  %s\n", t.account)
 	return spawned, nil

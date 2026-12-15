@@ -34,11 +34,15 @@ func AgentFlags(a config.Agent) (string, error) {
 	if err := os.WriteFile(path, []byte(prompt), 0o600); err != nil {
 		return "", err
 	}
-	flags := " --append-system-prompt \"$(cat " + ShellQuote(path) + ")\""
-	if a.Model != "" {
-		flags += " --model " + ShellQuote(a.Model)
+	return " --append-system-prompt \"$(cat " + ShellQuote(path) + ")\"" + ModelFlag(a.Model), nil
+}
+
+// ModelFlag is claude's --model flag for model, or "" for the default.
+func ModelFlag(model string) string {
+	if model == "" {
+		return ""
 	}
-	return flags, nil
+	return " --model " + ShellQuote(model)
 }
 
 // LookupAgent is the configured agent called name, with an error listing

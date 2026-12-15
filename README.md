@@ -104,12 +104,13 @@ An agent can hand work in other repos to new Claude sessions instead of editing 
 orchard list --json                                   # repos, worktrees, sessions, status
 orchard spawn web --branch feat/accounts --brief "…"  # new worktree + session; Claude starts on the brief
 orchard spawn web --here --brief "…"                  # same, in the main checkout
+orchard spawn web --here --model haiku --brief "…"    # on another model (alias or full id)
 orchard send web/feat-accounts "also keep /users"     # follow-up instructions
 orchard report "done: renamed, redirect added"        # from a spawned session, to its parent
 orchard notice "nightly deps: 3 outdated" --body -    # an entry in your notifications menu
 ```
 
-- **`spawn`** creates `<repo>.worktrees/<branch>` (or reuses the worktree already on that branch), opens the session with that repo's account, and starts `claude` on a brief. The brief says where to work and how to report back. Your view stays where it is. If the session already exists, the brief is sent to it as a message.
+- **`spawn`** creates `<repo>.worktrees/<branch>` (or reuses the worktree already on that branch), opens the session with that repo's account, and starts `claude` on a brief. The brief says where to work and how to report back. Your view stays where it is. If the session already exists, the brief is sent to it as a message. `--model` picks the Claude model (over an agent's `model`); restored sessions keep it.
 - **Messages** (`send`, `report`) wait in an inbox (`$XDG_RUNTIME_DIR/orchard/inbox/`):
   - if the target's Claude is idle, the message is typed in straight away
   - if it is working or waiting on you, the message goes in when it finishes its turn: the Stop hook hands it to Claude as its next instruction

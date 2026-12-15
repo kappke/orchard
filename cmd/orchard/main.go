@@ -141,18 +141,19 @@ func run(args []string) error {
 		brief := fs.String("brief", "", "task for the new Claude session (- for stdin)")
 		briefFile := fs.String("brief-file", "", "read the brief from a file")
 		agent := fs.String("agent", "", "start Claude as this [[agents]] role")
+		model := fs.String("model", "", "Claude model (alias like opus/sonnet/haiku or a full id); overrides the agent's")
 		rest, err := parse(fs, args[1:])
 		if err != nil {
 			return err
 		}
 		if len(rest) > 1 || (len(rest) == 0 && *agent == "") {
-			return fmt.Errorf("usage: orchard spawn <repo> (--branch <b> | --here) [--agent <name>] --brief <text>\n       orchard spawn --agent <name> --brief <text>")
+			return fmt.Errorf("usage: orchard spawn <repo> (--branch <b> | --here) [--agent <name>] [--model <m>] --brief <text>\n       orchard spawn --agent <name> [--model <m>] --brief <text>")
 		}
 		text, err := readText(*brief, *briefFile)
 		if err != nil {
 			return err
 		}
-		opts := delegate.SpawnOpts{Branch: *branch, Here: *here, Brief: text, Agent: *agent}
+		opts := delegate.SpawnOpts{Branch: *branch, Here: *here, Brief: text, Agent: *agent, Model: *model}
 		if len(rest) == 1 {
 			opts.Repo = rest[0]
 		}
