@@ -42,6 +42,11 @@ const usage = `orchard — tmux project/worktree sidebar
                            orchard starts a fresh work server); <n> picks one of
                            the 3 earlier snapshots, kept each time sessions vanish
   orchard restore --list   the saved snapshots and their sessions
+  orchard sleep <session>...  close sessions, keeping where they were and their Claude
+                           conversation (listed dimmed in the sidebar; sleep_after
+                           does it to trees left unused)
+  orchard wake <session>   reopen a sleeping session and its sleeping tree, resuming
+                           Claude (opening it from the sidebar or Ctrl+P does too)
   orchard update [<dir>]   git pull the clone orchard was built from and rebuild
                            it in place of this binary
 
@@ -246,6 +251,23 @@ func run(args []string) error {
 		}
 		if err == nil && len(restored) == 0 {
 			fmt.Println("nothing to restore")
+		}
+		return err
+	case "sleep":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: orchard sleep <session>...")
+		}
+		return workspace.Sleep(tmux.Server{Socket: cfg.Socket}, args[1:]...)
+	case "wake":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: orchard wake <session>")
+		}
+		woke, err := workspace.Wake(cfg, tmux.Server{Socket: cfg.Socket}, args[1])
+		for _, name := range woke {
+			fmt.Println("woke", name)
+		}
+		if err == nil && len(woke) == 0 {
+			return fmt.Errorf("%s is not asleep", args[1])
 		}
 		return err
 	case "sidebar-width":

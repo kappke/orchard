@@ -5,6 +5,7 @@ package workspace
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -28,10 +29,15 @@ func EnsureAt(cfg *config.Config, srv tmux.Server, name, dir, accountPath, claud
 	return EnsureWith(cfg, srv, name, dir, acct, claudeCmd)
 }
 
-// EnsureWith is EnsureAt with the Claude account given.
+// EnsureWith is EnsureAt with the Claude account given. A sleeping session
+// wakes instead, with its tree, resuming its Claude conversation; it counts
+// as existing (created false), so a brief goes to it as a message.
 func EnsureWith(cfg *config.Config, srv tmux.Server, name, dir string, acct config.Account, claudeCmd string) (created bool, err error) {
 	if srv.Sessions()[name] {
 		return false, nil
+	}
+	if woke, err := Wake(cfg, srv, name); err != nil || slices.Contains(woke, name) {
+		return false, err
 	}
 	windows := cfg.Windows
 	if claudeCmd != "" {

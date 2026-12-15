@@ -3,8 +3,10 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -71,6 +73,8 @@ type (
 		parents  map[string]string // spawned session → session that spawned it
 		unread   map[string]int    // session → queued messages
 		notices  int               // unread notifications
+		sleeping map[string]string // sleeping session → session that spawned it
+		slept    []string          // put to sleep for going unused (sleep_after)
 	}
 	spinMsg struct{}
 	doneMsg struct {
@@ -89,6 +93,7 @@ type Model struct {
 	expanded map[string]bool   // repo paths showing their worktrees
 	dirOpen  map[string]bool   // folders open in the all-repos tree
 	sessions map[string]bool
+	sleeping map[string]bool // sessions put to sleep: listed dimmed, enter wakes them
 	states   map[string]status.State
 	current  string
 	follow   bool // current changed: move the cursors to it once it is listed
@@ -198,12 +203,26 @@ func (m *Model) snapshot() tea.Cmd {
 	return func() tea.Msg {
 		// An agent's chat stays listed: killed, it comes back fresh.
 		_ = workspace.EnsureAgents(cfg, srv)
+		slept, _ := workspace.SleepIdle(cfg, srv, time.Now())
 		_ = workspace.SaveSnapshot(srv)
-		snap := snapshotMsg{sessions: srv.Sessions(), states: status.ReadAll(), paths: srv.SessionPaths()}
+		snap := snapshotMsg{sessions: srv.Sessions(), states: status.ReadAll(), paths: srv.SessionPaths(), slept: slept}
 		snap.parents, snap.unread = loadInbox(srv, snap.sessions)
 		snap.notices = notice.Unread()
+		snap.sleeping = loadSleeping(srv.Socket, snap.sessions)
 		return snap
 	}
+}
+
+// loadSleeping maps each sleeping session that isn't running again (woken
+// by hand, or a new session under its name) to its parent.
+func loadSleeping(socket string, running map[string]bool) map[string]string {
+	sleeping := map[string]string{}
+	for _, s := range workspace.Sleeping(socket) {
+		if !running[s.Name] {
+			sleeping[s.Name] = s.Parent
+		}
+	}
+	return sleeping
 }
 
 // loadInbox returns, for running sessions, the session that spawned each
@@ -270,6 +289,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.expandNewSessions(msg.sessions)
 		m.sessions, m.states, m.info.paths = msg.sessions, msg.states, msg.paths
 		m.parents, m.unread, m.notices = msg.parents, msg.unread, msg.notices
+		m.sleeping = map[string]bool{}
+		for name, parent := range msg.sleeping {
+			m.sleeping[name] = true
+			if parent != "" {
+				m.parents[name] = parent
+			}
+		}
+		if len(msg.slept) > 0 {
+			m.msg = "asleep (unused " + m.cfg.SleepAfter + "): " + strings.Join(msg.slept, ", ")
+		}
 		m.followCurrent()
 		cmds := []tea.Cmd{spin, m.retree()}
 		if refresh {
@@ -641,6 +670,9 @@ func (m *Model) sessionKey(k tea.KeyMsg) (tea.Cmd, bool) {
 		*cursor = len(order) - 1
 	case "enter":
 		if r, ok := selected(); ok {
+			if name := m.sessionNameOf(r); m.sleeping[name] {
+				return m.wake(name), true
+			}
 			if a, ok := m.agentOf(r.session); ok {
 				return m.openAgent(a), true
 			}
@@ -649,9 +681,17 @@ func (m *Model) sessionKey(k tea.KeyMsg) (tea.Cmd, bool) {
 			}
 			return m.open(m.repos[r.repo], m.repos[r.repo].Worktrees[r.wt]), true
 		}
+	case "s":
+		if r, ok := selected(); ok {
+			return m.sleep(m.sessionNameOf(r)), true
+		}
 	case "x":
 		if r, ok := selected(); ok {
 			name := m.sessionNameOf(r)
+			if m.sleeping[name] {
+				m.confirm("forget sleeping "+name+"? (it won't come back)", func() tea.Cmd { return m.forgetSleeping(name) })
+				break
+			}
 			question := "kill " + name + "?"
 			if _, ok := m.agentOf(name); ok {
 				question = "restart " + name + " with a fresh chat?"
@@ -947,7 +987,8 @@ func (m *Model) sessionOrder() []row {
 	return nestSessions(order, m.sessionNameOf, m.parents)
 }
 
-// runningSessions is every running session, repo sessions first, unnested.
+// runningSessions is every running session, repo sessions first, unnested,
+// with the sleeping ones among them.
 func (m *Model) runningSessions() []row {
 	var order []row
 	seen := map[int]bool{}
@@ -958,15 +999,17 @@ func (m *Model) runningSessions() []row {
 		seen[r.repo] = true
 		repo := m.repos[r.repo]
 		for j, wt := range repo.Worktrees {
-			if m.sessions[tmux.SessionName(repo.Name, wt)] {
+			if m.listed(tmux.SessionName(repo.Name, wt)) {
 				order = append(order, row{repo: r.repo, wt: j})
 			}
 		}
 	}
 	// Before the first scan every session would look repo-less.
 	if m.scanned {
+		listed := maps.Clone(m.sessions)
+		maps.Copy(listed, m.sleeping)
 		var loose []string
-		for name := range m.unknownSessions(m.sessions) {
+		for name := range m.unknownSessions(listed) {
 			loose = append(loose, name)
 		}
 		sort.Strings(loose)
@@ -976,6 +1019,9 @@ func (m *Model) runningSessions() []row {
 	}
 	return order
 }
+
+// listed: a session [1]/[2] show, running or asleep.
+func (m *Model) listed(name string) bool { return m.sessions[name] || m.sleeping[name] }
 
 func (m *Model) sessionNameOf(r row) string {
 	if r.session != "" {
@@ -1094,6 +1140,89 @@ func (m *Model) cycle(forward bool) tea.Cmd {
 }
 
 func (m *Model) kill(name string) tea.Cmd { return killSession(m.srv, name) }
+
+// sleep puts name to sleep with every running session spawned under it,
+// asking first when Claude is busy in one of them.
+func (m *Model) sleep(name string) tea.Cmd {
+	if m.sleeping[name] {
+		m.msg = name + " is already asleep · enter wakes it"
+		return nil
+	}
+	if _, ok := m.agentOf(name); ok {
+		m.msg = "agents' chats stay open"
+		return nil
+	}
+	tree := subtree(name, m.sessions, m.parents)
+	do := func() tea.Cmd { return sleepSessions(m.srv, tree...) }
+	for _, n := range tree {
+		if st := m.states[status.Key(m.cfg.Socket, n)].State; st == status.Working || st == status.Waiting {
+			m.confirm(fmt.Sprintf("Claude is %s in %s · sleep %d sessions anyway?", st, n, len(tree)), do)
+			return nil
+		}
+	}
+	return do()
+}
+
+func (m *Model) wake(name string) tea.Cmd { return wakeSession(m.cfg, m.srv, name) }
+
+func (m *Model) forgetSleeping(name string) tea.Cmd {
+	socket := m.srv.Socket
+	return func() tea.Msg {
+		return doneMsg{msg: "forgot " + name, err: workspace.ForgetSleeping(socket, name)}
+	}
+}
+
+// subtree is name and every running session spawned under it, each before
+// the ones it spawned.
+func subtree(name string, sessions map[string]bool, parents map[string]string) []string {
+	children := map[string][]string{}
+	for n := range sessions {
+		if p := parents[n]; p != "" && p != n {
+			children[p] = append(children[p], n)
+		}
+	}
+	var tree []string
+	seen := map[string]bool{}
+	var add func(string)
+	add = func(n string) {
+		if seen[n] {
+			return
+		}
+		seen[n] = true
+		tree = append(tree, n)
+		kids := children[n]
+		sort.Strings(kids)
+		for _, k := range kids {
+			add(k)
+		}
+	}
+	add(name)
+	return tree
+}
+
+func sleepSessions(srv tmux.Server, names ...string) tea.Cmd {
+	return func() tea.Msg {
+		return doneMsg{msg: "asleep: " + strings.Join(names, ", ") + " · enter wakes", err: workspace.Sleep(srv, names...)}
+	}
+}
+
+// wakeSession reopens sleeping session name with its tree and shows it.
+func wakeSession(cfg *config.Config, srv tmux.Server, name string) tea.Cmd {
+	return func() tea.Msg {
+		woke, err := workspace.Wake(cfg, srv, name)
+		if err != nil && !slices.Contains(woke, name) {
+			return doneMsg{err: err}
+		}
+		done := switchWork(srv, name)
+		if len(woke) > 1 {
+			done.msg = "woke " + strings.Join(woke, ", ")
+		}
+		if done.err == nil {
+			done.err = err
+		}
+		return done
+	}
+}
 
 func killSession(srv tmux.Server, name string) tea.Cmd { return killSessions(srv, name) }
 
@@ -1393,10 +1522,15 @@ func (m *Model) repoHasSession(r git.Repo) bool {
 	return false
 }
 
-// glyph: ● working, ! waiting, ○ session idle, blank = no session.
+// glyph: ● working, ! waiting, ○ session idle, z asleep, blank = no session.
 func (m *Model) glyph(name string) string {
+	if m.sleeping[name] {
+		return sleepGlyph
+	}
 	return stateGlyph(m.sessions[name], m.states[status.Key(m.cfg.Socket, name)])
 }
+
+var sleepGlyph = dimStyle.Render("z")
 
 func stateGlyph(running bool, st status.State) string {
 	if !running {
@@ -1471,7 +1605,10 @@ x      kill session, or delete
        a worktree with no session
        (on an agent: a fresh chat)
 Alt+↑↓ previous / next session
-s      pick / unpick repo
+s      in [1]/[2]: sleep session +
+       its spawned ones (z = asleep;
+       enter wakes, Claude resumed)
+       in [3]: pick / unpick repo
        (on a folder: all in it)
 a      show all (tree) / picked
 /      filter   esc clear
@@ -1868,11 +2005,14 @@ func (m *Model) renderRow(r row, sel highlight, w int) string {
 
 func (m *Model) renderSession(r row, label string, sel highlight, w int) string {
 	name := m.sessionNameOf(r)
-	right := m.sessionBadges(name, w, !m.sessions[m.parents[name]])
+	right := m.sessionBadges(name, w, !m.listed(m.parents[name]))
 	gw := lipgloss.Width(r.guide)
 	label = truncate(label, w-gw-2-lipgloss.Width(right))
-	if name == m.current {
+	switch {
+	case name == m.current:
 		label = currentStyle.Render(label)
+	case m.sleeping[name]:
+		label = dimStyle.Render(label)
 	}
 	return fill(dimStyle.Render(r.guide)+m.glyph(name)+" "+label, right, w, sel)
 }

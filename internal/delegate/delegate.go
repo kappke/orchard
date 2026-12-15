@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -119,7 +120,7 @@ func (o *Orchard) Spawn(opts SpawnOpts) (Spawned, error) {
 	spawned := Spawned{Session: t.session}
 	brief := composeBrief(briefFrom{parent: parent, requester: requester, routine: opts.Routine, agent: opts.Agent}, t, opts.Brief)
 
-	if o.Srv.Sessions()[t.session] {
+	if o.awake(t.session) {
 		from := requester
 		if opts.Routine != "" {
 			from = "routine " + opts.Routine
@@ -325,12 +326,22 @@ func (o *Orchard) Send(target, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("empty message")
 	}
-	if !o.Srv.Sessions()[target] {
+	if !o.awake(target) {
 		return fmt.Errorf("no session %q (see `orchard list`)", target)
 	}
 	me := o.caller()
 	meta, _ := inbox.LoadMeta(o.key(me))
 	return o.deliver(target, me, text, me != "" && meta.Agent != "")
+}
+
+// awake reports whether session name runs, waking it (and its tree) first
+// when it sleeps: a message must not be lost on a session put to sleep.
+func (o *Orchard) awake(name string) bool {
+	if o.Srv.Sessions()[name] {
+		return true
+	}
+	woke, _ := workspace.Wake(o.Cfg, o.Srv, name)
+	return slices.Contains(woke, name)
 }
 
 // Report sends a message to the session that spawned this one.
@@ -344,7 +355,7 @@ func (o *Orchard) Report(text string) error {
 		return fmt.Errorf("session %q was not spawned by another session; use `orchard send <session>`", me)
 	}
 	parent := meta.ParentName(o.Srv.SessionIDs())
-	if !o.Srv.Sessions()[parent] {
+	if !o.awake(parent) {
 		return fmt.Errorf("parent session %q is gone", parent)
 	}
 	return o.deliver(parent, me, text, true)

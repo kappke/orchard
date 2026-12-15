@@ -36,6 +36,7 @@ type Palette struct {
 	states   map[string]status.State
 	paths    map[string]string // session → start directory
 	parents  map[string]string
+	sleeping map[string]string // sleeping session → session that spawned it
 	current  string
 
 	executions []routine.Execution // past routine runs, newest first
@@ -101,6 +102,7 @@ type paletteSnapshot struct {
 	states   map[string]status.State
 	paths    map[string]string
 	parents  map[string]string // spawned session → session that spawned it
+	sleeping map[string]string // sleeping session → session that spawned it
 	current  string
 
 	executions []routine.Execution
@@ -138,6 +140,7 @@ func (p *Palette) Init() tea.Cmd {
 			snap := paletteSnapshot{sessions: srv.Sessions(), states: status.ReadAll(), paths: srv.SessionPaths(),
 				executions: routine.LoadExecutions(), notices: notice.List()}
 			snap.parents, _ = loadInbox(srv, snap.sessions)
+			snap.sleeping = loadSleeping(srv.Socket, snap.sessions)
 			if tty := innerClient(); tty != "" {
 				snap.current = srv.ClientSession(tty)
 			}
@@ -153,6 +156,7 @@ func (p *Palette) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		p.width, p.height = msg.Width, msg.Height
 	case paletteSnapshot:
 		p.sessions, p.states, p.paths, p.current = msg.sessions, msg.states, msg.paths, msg.current
+		p.sleeping = msg.sleeping
 		p.parents, p.executions, p.notices = msg.parents, msg.executions, msg.notices
 	case reposMsg:
 		p.repos = msg
@@ -388,6 +392,9 @@ func (p *Palette) targets() []paletteItem {
 	add := func(name string, it paletteItem) {
 		it.glyph = stateGlyph(p.sessions[name], p.states[status.Key(p.cfg.Socket, name)])
 		it.running = p.sessions[name]
+		if _, ok := p.sleeping[name]; ok {
+			it.glyph, it.hint = sleepGlyph, "asleep · wakes"
+		}
 		switch {
 		case name == p.current:
 			it.hint = "current"
@@ -422,6 +429,16 @@ func (p *Palette) targets() []paletteItem {
 	for _, name := range loose {
 		add(name, paletteItem{name: name, act: func() tea.Cmd { return p.switchTo(name) }})
 	}
+	var asleep []string
+	for name := range p.sleeping {
+		if !known[name] {
+			asleep = append(asleep, name)
+		}
+	}
+	sort.Strings(asleep)
+	for _, name := range asleep {
+		add(name, paletteItem{name: name, act: func() tea.Cmd { return wakeSession(p.cfg, p.srv, name) }})
+	}
 	sessions := append(running, current...)
 	if len(sessions) > 0 {
 		sessions[0].section = "Sessions"
@@ -430,6 +447,16 @@ func (p *Palette) targets() []paletteItem {
 		idle[0].section = "Worktrees"
 	}
 	return append(sessions, idle...)
+}
+
+// isAgentTree: name is an agent's chat, which stays open.
+func isAgentTree(cfg *config.Config, name string) bool {
+	for _, a := range cfg.Agents {
+		if workspace.AgentSession(a.Name) == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Palette) commands() []paletteItem {
@@ -487,6 +514,13 @@ func (p *Palette) commands() []paletteItem {
 		}
 		return p.pick("kill", sessions)
 	}))
+	if tree, _ := sessionTree(p.current, p.sessions, p.parents); len(tree) > 0 && !isAgentTree(p.cfg, tree[0]) {
+		label := "Sleep session (" + tree[0] + ")"
+		if len(tree) > 1 {
+			label = fmt.Sprintf("Sleep session tree (%s + %d spawned)", tree[0], len(tree)-1)
+		}
+		items = append(items, cmd(label, func() tea.Cmd { return sleepSessions(p.srv, tree...) }))
+	}
 	for i := range items {
 		items[i].pinned = true
 	}

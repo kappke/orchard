@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -36,6 +37,7 @@ type Config struct {
 	SidebarWidth   int                `toml:"sidebar_width"`
 	ChatDir        string             `toml:"chat_dir"`
 	ConfirmYes     bool               `toml:"confirm_default_yes"`
+	SleepAfter     string             `toml:"sleep_after"`
 	Prune          []string           `toml:"prune"`
 	Windows        []Window           `toml:"windows"`
 	DefaultAccount string             `toml:"default_account"`
@@ -168,7 +170,29 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	c.applyDefaults()
+	if _, err := c.sleepAfter(); err != nil {
+		return nil, err
+	}
 	return c, nil
+}
+
+// SleepAfterDuration is how long a session tree goes unused before orchard
+// puts it to sleep; 0 never.
+func (c *Config) SleepAfterDuration() time.Duration {
+	d, _ := c.sleepAfter()
+	return d
+}
+
+func (c *Config) sleepAfter() (time.Duration, error) {
+	switch c.SleepAfter {
+	case "0", "off", "never":
+		return 0, nil
+	}
+	d, err := time.ParseDuration(c.SleepAfter)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("sleep_after: %q is not a duration like \"1h\" or \"30m\" (\"off\" disables)", c.SleepAfter)
+	}
+	return d, nil
 }
 
 // applyDefaults fills unset fields: the values config.example.toml lists.
@@ -184,6 +208,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Socket == "" {
 		c.Socket = "work"
+	}
+	if c.SleepAfter == "" {
+		c.SleepAfter = "1h"
 	}
 	if c.SidebarWidth == 0 {
 		c.SidebarWidth = 30

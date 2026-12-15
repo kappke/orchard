@@ -1,0 +1,132 @@
+package workspace
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"orchard/internal/config"
+	"orchard/internal/inbox"
+	"orchard/internal/status"
+	"orchard/internal/testenv"
+	"orchard/internal/tmux"
+)
+
+func sleepingNames(socket string) string {
+	var names []string
+	for _, s := range Sleeping(socket) {
+		names = append(names, s.Name)
+	}
+	return strings.Join(names, " ")
+}
+
+func TestSleepWake(t *testing.T) {
+	e := testenv.New(t)
+	srv := tmux.Server{Socket: "work"}
+	cfg := &config.Config{Windows: []config.Window{{Name: "ai", Cmd: "claude"}, {Name: "term"}}}
+	for _, name := range []string{"api", "child", "other"} {
+		if err := create(srv, name, e.Home, config.Account{Dir: "~/.claude"}, []config.Window{{Name: "term"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = status.Save(status.Key("work", "child"), status.State{State: status.Idle, Claude: "c-child"})
+	_ = inbox.SaveMeta(status.Key("work", "child"), inbox.Meta{Parent: status.Key("work", "api"), Branch: "feat"})
+	if err := SaveSnapshot(srv); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Sleep(srv, "api", "child"); err != nil {
+		t.Fatal(err)
+	}
+	if running := srv.Sessions(); running["api"] || running["child"] || !running["other"] {
+		t.Fatalf("running after sleep = %v", running)
+	}
+	if got := sleepingNames("work"); got != "api child" {
+		t.Fatalf("sleeping = %q", got)
+	}
+	// Sleeping isn't losing sessions: no snapshot backup.
+	if err := SaveSnapshot(srv); err != nil {
+		t.Fatal(err)
+	}
+	if b := LoadSnapshot("work", 1); len(b) != 0 {
+		t.Errorf("sleep rotated a snapshot backup: %v", b)
+	}
+
+	// Waking the child wakes its tree, root first.
+	woke, err := Wake(cfg, srv, "child")
+	if err != nil || strings.Join(woke, " ") != "api child" {
+		t.Fatalf("wake = %v, %v", woke, err)
+	}
+	testenv.WaitFor(t, 5*time.Second, "Claude to resume", func() bool { return len(e.ClaudeRuns()) == 1 })
+	if got := e.ClaudeRuns()[0]; !strings.Contains(got, "--resume c-child") {
+		t.Errorf("claude run = %q", got)
+	}
+	if m, _ := inbox.LoadMeta(status.Key("work", "child")); m.Parent != "work/api" || m.Branch != "feat" {
+		t.Errorf("child meta = %+v", m)
+	}
+	if got := sleepingNames("work"); got != "" {
+		t.Errorf("still sleeping: %q", got)
+	}
+
+	// Opening a sleeping session wakes it rather than starting fresh.
+	if err := Sleep(srv, "other"); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := EnsureAt(cfg, srv, "other", e.Home, e.Home, ""); err != nil || created {
+		t.Fatalf("EnsureAt = %v, %v", created, err)
+	}
+	if !srv.Sessions()["other"] || sleepingNames("work") != "" {
+		t.Error("EnsureAt didn't wake other")
+	}
+
+	// Never leave the server without sessions: it would exit.
+	if err := Sleep(srv, "api", "child", "other"); err != nil {
+		t.Fatal(err)
+	}
+	if running := srv.Sessions(); !running[HomeSession] || len(running) != 1 {
+		t.Errorf("running after sleeping all = %v", running)
+	}
+	if err := ForgetSleeping("work", "other"); err != nil || sleepingNames("work") != "api child" {
+		t.Errorf("forget: %v, sleeping %q", err, sleepingNames("work"))
+	}
+}
+
+func TestSleepIdle(t *testing.T) {
+	e := testenv.New(t)
+	srv := tmux.Server{Socket: "work"}
+	cfg := &config.Config{SleepAfter: "1h", Agents: []config.Agent{{Name: "reviewer"}}}
+	for _, name := range []string{HomeSession, "busy", "busy/kid", "quiet", "quiet/kid", "agent/reviewer", "agent/reviewer/quiet", "nightly", "mail"} {
+		if err := create(srv, name, e.Home, config.Account{Dir: "~/.claude"}, []config.Window{{Name: "term"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	parent := func(child, p string) {
+		_ = inbox.SaveMeta(status.Key("work", child), inbox.Meta{Parent: status.Key("work", p)})
+	}
+	parent("busy/kid", "busy")
+	parent("quiet/kid", "quiet")
+	parent("agent/reviewer/quiet", "agent/reviewer")
+	_ = inbox.SaveMeta(status.Key("work", "nightly"), inbox.Meta{Routine: "nightly"})
+	// Claude working in the child keeps the whole tree awake.
+	_ = status.Save(status.Key("work", "busy/kid"), status.State{State: status.Working})
+	if err := inbox.Put(status.Key("work", "mail"), inbox.Message{From: "someone", Text: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if slept, _ := SleepIdle(cfg, srv, time.Now()); len(slept) != 0 {
+		t.Fatalf("slept fresh sessions: %v", slept)
+	}
+	slept, err := SleepIdle(cfg, srv, time.Now().Add(2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(slept)
+	if got := strings.Join(slept, " "); got != "agent/reviewer/quiet quiet quiet/kid" {
+		t.Fatalf("slept %q", got)
+	}
+	cfg.SleepAfter = "off"
+	if slept, _ := SleepIdle(cfg, srv, time.Now().Add(2*time.Hour)); len(slept) != 0 {
+		t.Errorf("slept with sleep_after off: %v", slept)
+	}
+}
