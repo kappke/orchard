@@ -145,6 +145,9 @@ func (o *Orchard) Spawn(opts SpawnOpts) (Spawned, error) {
 	if parent != "" {
 		meta.Parent, meta.ParentID = o.key(parent), o.Srv.SessionID(parent)
 	}
+	if requester != "" && requester != parent {
+		meta.ReplyTo = o.key(requester)
+	}
 	if err := inbox.SaveMeta(o.key(t.session), meta); err != nil {
 		return spawned, err
 	}

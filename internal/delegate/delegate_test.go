@@ -475,7 +475,7 @@ func TestSpawnAgentTask(t *testing.T) {
 		t.Errorf("task dir = %q (caller's %q), chat dir = %q", paths[task], paths["lead"], paths[chat])
 	}
 	meta, _ := inbox.LoadMeta(key(task))
-	if meta.Agent != "reviewer" || meta.Parent != key(chat) {
+	if meta.Agent != "reviewer" || meta.Parent != key(chat) || meta.ReplyTo != key("lead") {
 		t.Fatalf("task meta = %+v", meta)
 	}
 	if meta, _ := inbox.LoadMeta(key(chat)); meta.Agent != "reviewer" {
@@ -507,5 +507,32 @@ func TestSpawnAgentTask(t *testing.T) {
 	}
 	if n := f.Notifications(); len(n) == 0 || !strings.Contains(n[len(n)-1], task) {
 		t.Fatalf("notifications = %v", n)
+	}
+}
+
+// A child that stops on an API error never reports: whoever it works for
+// hears about it, with how to retry.
+func TestHookFailedTellsRequester(t *testing.T) {
+	f := setup(t)
+	f.Session(socket, "lead", "cat")
+	f.Session(socket, "agent/reviewer", "cat")
+	f.Session(socket, "asker", "cat")
+	_ = status.Write(key("lead"), status.Working, "")
+	_ = status.Write(key("asker"), status.Working, "")
+	f.Inside(socket, f.Session(socket, "child", ""))
+	_ = inbox.SaveMeta(key("child"), inbox.Meta{Parent: key("lead")})
+
+	Hook("failed", HookInput{Error: "rate_limit"})
+	msgs := inbox.Take(key("lead"))
+	if len(msgs) != 1 || msgs[0].From != "child" || !strings.Contains(msgs[0].Text, "rate_limit") || !strings.Contains(msgs[0].Text, `orchard send 'child' "continue"`) {
+		t.Fatalf("lead inbox = %+v", msgs)
+	}
+
+	// An agent's task tells whoever sent it, not the agent's chat.
+	f.Inside(socket, f.Session(socket, "agent/reviewer/asker", ""))
+	_ = inbox.SaveMeta(key("agent/reviewer/asker"), inbox.Meta{Parent: key("agent/reviewer"), ReplyTo: key("asker"), Agent: "reviewer"})
+	Hook("failed", HookInput{Error: "server_error"})
+	if n := inbox.Count(key("asker")); n != 1 || inbox.Count(key("agent/reviewer")) != 0 {
+		t.Fatalf("asker inbox %d, chat inbox %d", n, inbox.Count(key("agent/reviewer")))
 	}
 }

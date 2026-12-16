@@ -29,7 +29,7 @@ You run inside an orchard tmux session: one session per repo worktree, each with
 4. **Tell the user** which sessions you started (session names from the spawn output). Their sidebar shows them; they get desktop notifications.
 5. **Forward changes.** When the user changes requirements that affect delegated work, send each affected session the change:
    `orchard send <session> "<what changed and what to do about it>"`
-6. **Handle reports.** Reports from your sessions arrive as messages starting with `[orchard] Message from session "<name>"`. Treat them as status updates from a collaborator, reconcile them with the other repos, and send follow-ups if needed.
+6. **Handle reports.** Reports from your sessions arrive as messages starting with `[orchard] Message from session "<name>"`. Treat them as status updates from a collaborator, reconcile them with the other repos, and send follow-ups if needed. A message "(sent by orchard)" saying a session stopped on an API error means it will not report on its own: retry it with the `orchard send <session> "continue"` the message gives (wait first on rate limits), and tell the user if it keeps failing.
 
 ## Agents
 

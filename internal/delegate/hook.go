@@ -2,10 +2,12 @@ package delegate
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"strings"
 
+	"orchard/internal/config"
 	"orchard/internal/inbox"
 	"orchard/internal/notify"
 	"orchard/internal/status"
@@ -70,6 +72,30 @@ func ReadHookInput(f *os.File) HookInput {
 	return in
 }
 
+// tellRequester lets the session a failed one works for (the one that spawned
+// it, or that sent an agent its task) know it stopped, since its report
+// will never come, and how to retry.
+func tellRequester(srv tmux.Server, session string, meta inbox.Meta, msg string) {
+	to := meta.ReplyTo
+	if to == "" {
+		to = meta.Parent
+	}
+	socket, _, ok := strings.Cut(to, "/")
+	if !ok || socket != srv.Socket {
+		return
+	}
+	target := meta.ParentName(srv.SessionIDs())
+	if to != meta.Parent {
+		_, target, _ = strings.Cut(to, "/")
+	}
+	if target == "" || !srv.Sessions()[target] {
+		return
+	}
+	o := &Orchard{Cfg: &config.Config{Socket: srv.Socket}, Srv: srv, Out: io.Discard}
+	text := fmt.Sprintf("(sent by orchard) This session stopped on an API error before finishing (%s). Its work so far is kept, but it won't report back on its own. To retry: orchard send %s \"continue\" (on rate_limit or overloaded errors, wait a few minutes first).", msg, workspace.ShellQuote(session))
+	_ = o.deliver(target, session, text, false)
+}
+
 // Hook handles `orchard hook <event>` from Claude Code and returns what to
 // print on stdout (a Stop decision) or "". It never loads config and never
 // fails: a broken hook must not break Claude.
@@ -123,7 +149,8 @@ func Hook(event string, in HookInput) string {
 		// with the error to show why it stopped.
 		msg := in.failure()
 		_ = status.Save(key, status.State{State: status.Idle, Pane: pane, Claude: claude, Config: os.Getenv("CLAUDE_CONFIG_DIR"), Error: msg})
-		if meta, ok := inbox.LoadMeta(key); ok && meta.Routine != "" {
+		meta, _ := inbox.LoadMeta(key)
+		if meta.Routine != "" {
 			if !srv.Watched(session) {
 				reapLater(key, pane)
 			}
@@ -132,6 +159,7 @@ func Hook(event string, in HookInput) string {
 		if !srv.Watched(session) {
 			notify.Send("orchard: "+session+" stopped on an error", msg)
 		}
+		tellRequester(srv, session, meta, msg)
 	case status.Waiting:
 		write(status.Waiting)
 		if prev.State != status.Waiting && !srv.Watched(session) {

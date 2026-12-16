@@ -91,7 +91,7 @@ Clicking a pane with the mouse also moves focus. In the sidebar a click opens th
   |---|---|
   | SessionStart | idle |
   | Stop | idle, or deliver waiting messages (see below) |
-  | StopFailure (the turn ended on an API error, e.g. "The response stopped arriving") | idle with the error: `✗` in the sidebar and a notification; the next prompt clears it. A routine's session closes as after Stop |
+  | StopFailure (the turn ended on an API error, e.g. "The response stopped arriving") | idle with the error: `✗` in the sidebar and a notification; the next prompt clears it. A routine's session closes as after Stop. A spawned session's parent (or whoever sent an agent its task) gets a message with the error and the `orchard send <session> "continue"` that retries it |
   | UserPromptSubmit, PostToolUse | working |
   | PermissionRequest, Notification (`permission_prompt`, `elicitation_dialog`) | waiting |
   | SessionEnd | removed |

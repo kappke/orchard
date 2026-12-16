@@ -96,13 +96,17 @@ type Meta struct {
 	Parent string `json:"parent"` // status key of the spawning session
 	// ParentID is the spawning session's tmux.SessionID: Parent goes stale
 	// when that session is renamed outside RenameSession, this doesn't.
-	ParentID string    `json:"parent_id,omitempty"`
-	Branch   string    `json:"branch"`
-	Brief    string    `json:"brief"` // path of the brief file
-	Routine  string    `json:"routine,omitempty"`
-	Agent    string    `json:"agent,omitempty"` // [[agents]] name it runs as
-	Model    string    `json:"model,omitempty"` // spawn --model, over the agent's
-	Created  time.Time `json:"created"`
+	ParentID string `json:"parent_id,omitempty"`
+	Branch   string `json:"branch"`
+	Brief    string `json:"brief"` // path of the brief file
+	Routine  string `json:"routine,omitempty"`
+	Agent    string `json:"agent,omitempty"` // [[agents]] name it runs as
+	Model    string `json:"model,omitempty"` // spawn --model, over the agent's
+	// ReplyTo is the status key of the session the work is for when that
+	// isn't Parent: an agent's task replies to whoever sent it, not the
+	// agent's chat it nests under.
+	ReplyTo string    `json:"reply_to,omitempty"`
+	Created time.Time `json:"created"`
 }
 
 // ParentName is the current name of the session that spawned this one, given
