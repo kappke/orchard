@@ -98,7 +98,14 @@ func EnsureAgent(cfg *config.Config, srv tmux.Server, a config.Agent) (string, e
 // stays in the sidebar like a contact.
 func EnsureAgents(cfg *config.Config, srv tmux.Server) error {
 	var errs []error
+	asleep := map[string]bool{}
+	for _, s := range Sleeping(srv.Socket) {
+		asleep[s.Name] = true
+	}
 	for _, a := range cfg.Agents {
+		if asleep[AgentSession(a.Name)] {
+			continue
+		}
 		if _, err := EnsureAgent(cfg, srv, a); err != nil {
 			errs = append(errs, err)
 		}

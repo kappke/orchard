@@ -703,7 +703,7 @@ func (m *Model) sessionKey(k tea.KeyMsg) (tea.Cmd, bool) {
 			}
 			question := "kill " + name + "?"
 			if _, ok := m.agentOf(name); ok {
-				question = "restart " + name + " with a fresh chat?"
+				question = "restart " + name + " with a fresh chat? (s closes it)"
 			}
 			m.confirm(question, func() tea.Cmd { return m.kill(name) })
 		}
@@ -807,7 +807,12 @@ func (m *Model) sleepLast(order []row) []row {
 	var awake, asleep []row
 	for _, r := range order {
 		name := m.sessionNameOf(r)
+		_, chat := m.agentOf(name)
 		switch {
+		case chat && m.sleeping[name]:
+			// An agent's chat keeps its place in [1], folding its tree.
+			r.more = len(subtree(name, m.sleeping, m.parents)) - 1
+			awake = append(awake, r)
 		case !m.sleeping[name]:
 			awake = append(awake, r)
 		case !m.sleeping[m.parents[name]]:
@@ -1202,10 +1207,6 @@ func (m *Model) kill(name string) tea.Cmd { return killSession(m.srv, name) }
 func (m *Model) sleep(name string) tea.Cmd {
 	if m.sleeping[name] {
 		m.msg = name + " is already asleep · enter wakes it"
-		return nil
-	}
-	if _, ok := m.agentOf(name); ok {
-		m.msg = "agents' chats stay open"
 		return nil
 	}
 	tree := subtree(name, m.sessions, m.parents)
@@ -1659,7 +1660,8 @@ n      new session in any folder
 R      rename session (outside repos)
 x      kill session, or delete
        a worktree with no session
-       (on an agent: a fresh chat)
+       (on an agent: a fresh chat;
+       s closes it until opened)
 Alt+↑↓ previous / next session
 s      in [1]/[2]: sleep session +
        its spawned ones (z = asleep;

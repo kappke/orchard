@@ -58,8 +58,9 @@ func saveSleeping(socket string, list []SleepingSession) error {
 }
 
 // Sleep closes the running sessions names, keeping what Wake needs to reopen
-// them where they were, Claude conversation included. Routine sessions and
-// agents' chats are refused: one closes itself, the other is kept open.
+// them where they were, Claude conversation included. Routine sessions are
+// refused: they close themselves. An agent's chat stays closed while asleep
+// (EnsureAgents skips it) and wakes when opened or sent a task.
 func Sleep(srv tmux.Server, names ...string) error {
 	paths := srv.SessionPaths()
 	ids := srv.SessionIDs()
@@ -68,9 +69,6 @@ func Sleep(srv tmux.Server, names ...string) error {
 		dir, ok := paths[name]
 		if !ok {
 			return fmt.Errorf("no session %s", name)
-		}
-		if isAgentChat(name) {
-			return fmt.Errorf("%s is an agent's chat, kept open", name)
 		}
 		s, ok := saveSession(srv.Socket, ids, name, dir)
 		if !ok {

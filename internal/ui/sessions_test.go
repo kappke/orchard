@@ -163,6 +163,13 @@ func TestAgentsPanel(t *testing.T) {
 	if got := names(m.agentOrder(), m.agentLabel); got != "reviewer|└── chat|    └── api/feat|tester" {
 		t.Errorf("agents = %q", got)
 	}
+	// An agent's chat put to sleep keeps its place, folding its tree.
+	m.sessions = map[string]bool{"chat": true, "stray": true}
+	m.sleeping = map[string]bool{"agent/reviewer": true, "agent/reviewer/chat": true, "api/feat": true}
+	order := m.agentOrder()
+	if got := names(order, m.agentLabel); got != "reviewer|tester" || order[0].more != 2 {
+		t.Errorf("agents with reviewer asleep = %q, more %d", got, order[0].more)
+	}
 }
 
 func TestFoldPanels(t *testing.T) {

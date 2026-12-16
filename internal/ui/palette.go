@@ -449,16 +449,6 @@ func (p *Palette) targets() []paletteItem {
 	return append(sessions, idle...)
 }
 
-// isAgentTree: name is an agent's chat, which stays open.
-func isAgentTree(cfg *config.Config, name string) bool {
-	for _, a := range cfg.Agents {
-		if workspace.AgentSession(a.Name) == name {
-			return true
-		}
-	}
-	return false
-}
-
 func (p *Palette) commands() []paletteItem {
 	cmd := func(text string, act func() tea.Cmd) paletteItem {
 		return paletteItem{name: text, glyph: dimStyle.Render("›"), act: act}
@@ -514,7 +504,7 @@ func (p *Palette) commands() []paletteItem {
 		}
 		return p.pick("kill", sessions)
 	}))
-	if tree, _ := sessionTree(p.current, p.sessions, p.parents); len(tree) > 0 && !isAgentTree(p.cfg, tree[0]) {
+	if tree, _ := sessionTree(p.current, p.sessions, p.parents); len(tree) > 0 {
 		label := "Sleep session (" + tree[0] + ")"
 		if len(tree) > 1 {
 			label = fmt.Sprintf("Sleep session tree (%s + %d spawned)", tree[0], len(tree)-1)

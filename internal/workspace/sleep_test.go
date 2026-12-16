@@ -87,6 +87,20 @@ func TestSleepWake(t *testing.T) {
 	if running := srv.Sessions(); !running[HomeSession] || len(running) != 1 {
 		t.Errorf("running after sleeping all = %v", running)
 	}
+	// An agent's chat put to sleep stays closed until opened.
+	agents := &config.Config{Agents: []config.Agent{{Name: "reviewer", Prompt: "Review.", Dir: e.Home}}}
+	if err := EnsureAgents(agents, srv); err != nil {
+		t.Fatal(err)
+	}
+	if err := Sleep(srv, AgentSession("reviewer")); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureAgents(agents, srv); err != nil || srv.Sessions()[AgentSession("reviewer")] {
+		t.Fatalf("EnsureAgents reopened the sleeping chat (err %v)", err)
+	}
+	if _, err := EnsureAgent(agents, srv, agents.Agents[0]); err != nil || !srv.Sessions()[AgentSession("reviewer")] {
+		t.Fatalf("opening the agent didn't wake it (err %v)", err)
+	}
 	if err := ForgetSleeping("work", "other"); err != nil || sleepingNames("work") != "api child" {
 		t.Errorf("forget: %v, sleeping %q", err, sleepingNames("work"))
 	}
