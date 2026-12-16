@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -8,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 )
 
 type Worktree struct {
@@ -243,17 +246,55 @@ func WorktreeDir(repoPath, branch string) string {
 }
 
 // AddWorktree checks out an existing (local or remote) branch, or creates a
-// new one from HEAD.
+// new one from the default branch: origin's when there is one, fetched first
+// so it is current, else the local one, else HEAD. Not from the main
+// checkout's HEAD, which may be some other feature branch.
 func AddWorktree(repoPath, branch string) (string, error) {
 	dir := WorktreeDir(repoPath, branch)
-	if err := exec.Command("git", "-C", repoPath, "worktree", "add", dir, branch).Run(); err == nil {
+	fetchOrigin(repoPath)
+	if exec.Command("git", "-C", repoPath, "worktree", "add", dir, branch).Run() == nil {
 		return dir, nil
 	}
-	out, err := exec.Command("git", "-C", repoPath, "worktree", "add", "-b", branch, dir).CombinedOutput()
+	// --no-track: from origin/main, git would set main as the new branch's
+	// upstream, so pull and status would follow main.
+	args := []string{"-C", repoPath, "worktree", "add", "--no-track", "-b", branch, dir}
+	if base := newBranchBase(repoPath); base != "" {
+		args = append(args, base)
+	}
+	out, err := exec.Command("git", args...).CombinedOutput()
 	if err != nil {
 		return "", &cmdError{strings.TrimSpace(string(out))}
 	}
 	return dir, nil
+}
+
+// fetchOrigin updates origin's branches, best effort. Offline or without
+// credentials it gives up rather than hang or prompt: in its own session ssh
+// has no terminal to ask a passphrase on (the sidebar's, otherwise).
+func fetchOrigin(repoPath string) {
+	if exec.Command("git", "-C", repoPath, "remote", "get-url", "origin").Run() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", repoPath, "fetch", "--quiet", "origin")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	_ = cmd.Run()
+}
+
+func newBranchBase(repoPath string) string {
+	def := DefaultBranch(repoPath)
+	if def == "" {
+		return ""
+	}
+	if exec.Command("git", "-C", repoPath, "show-ref", "--verify", "--quiet", "refs/remotes/origin/"+def).Run() == nil {
+		return "origin/" + def
+	}
+	if exec.Command("git", "-C", repoPath, "show-ref", "--verify", "--quiet", "refs/heads/"+def).Run() == nil {
+		return def
+	}
+	return ""
 }
 
 // Init creates path and an empty repo in it. It refuses a path that exists,

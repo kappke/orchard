@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -257,5 +258,50 @@ func TestCloneShorthandUsesGh(t *testing.T) {
 	got, _ := os.ReadFile(log)
 	if want := "repo clone me/api " + dst + " -- --quiet\n"; string(got) != want {
 		t.Errorf("gh args %q, want %q", got, want)
+	}
+}
+
+func TestAddWorktreeBase(t *testing.T) {
+	root := t.TempDir()
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	origin, repo := filepath.Join(root, "origin"), filepath.Join(root, "repo")
+	if err := os.MkdirAll(origin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(origin, "init", "-q", "-b", "main")
+	git(origin, "commit", "-q", "--allow-empty", "-m", "one")
+	git(root, "clone", "-q", origin, repo)
+	git(origin, "branch", "remote-only")
+	// Lands on origin after the clone: only a fetch brings it.
+	git(origin, "commit", "-q", "--allow-empty", "-m", "two")
+	// The main checkout sits on a feature branch.
+	git(repo, "checkout", "-q", "-b", "feature")
+	git(repo, "commit", "-q", "--allow-empty", "-m", "wip")
+
+	dir, err := AddWorktree(repo, "new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := git(dir, "rev-parse", "HEAD"), git(origin, "rev-parse", "main"); got != want {
+		t.Errorf("new branch at %s, want origin/main %s", got, want)
+	}
+	if up := exec.Command("git", "-C", dir, "rev-parse", "--abbrev-ref", "@{upstream}").Run(); up == nil {
+		t.Error("new branch tracks the default branch")
+	}
+	dir, err = AddWorktree(repo, "remote-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := git(dir, "rev-parse", "--abbrev-ref", "@{upstream}"); got != "origin/remote-only" {
+		t.Errorf("remote branch checked out tracking %q", got)
 	}
 }
