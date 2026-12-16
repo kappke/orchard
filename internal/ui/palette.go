@@ -43,18 +43,21 @@ type Palette struct {
 	notices    []notice.Notice
 
 	query          string
+	queryBack      int  // cursor position in query, from its end (edit)
 	jump           bool // listing sessions and worktrees ("Jump to session…") instead of the commands
 	cursor, offset int
 	width, height  int
 
-	ask     string // label of the text asked before an action runs
-	askHint string // footer while asking: what to type
-	input   string
-	onInput func(string) tea.Cmd
-	prompt  string // confirmation question
-	onYes   func() tea.Cmd
-	msg     string
+	ask       string // label of the text asked before an action runs
+	askHint   string // footer while asking: what to type
+	input     string
+	inputBack int
+	onInput   func(string) tea.Cmd
+	prompt    string // confirmation question
+	onYes     func() tea.Cmd
+	msg       string
 
+	head     int   // lines the query or input took as last drawn
 	lineItem []int // item index of each list line as last drawn, -1 for headers
 	hover    int   // item under the mouse, -1 for none
 
@@ -183,9 +186,9 @@ func (p *Palette) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return p, nil
 }
 
-// listTop is the screen line of the first list line: below the query line
-// and its rule.
-const listTop = 2
+// listTop is the screen line of the first list line: below the query
+// lines and their rule.
+func (p *Palette) listTop() int { return max(p.head, 1) + 1 }
 
 // mouse: hovering highlights an item, a click runs it, the wheel moves the
 // cursor. Ignored while a prompt or confirmation is open.
@@ -194,7 +197,7 @@ func (p *Palette) mouse(msg tea.MouseMsg) tea.Cmd {
 		return nil
 	}
 	item := -1
-	if line := msg.Y - listTop; line >= 0 && line < len(p.lineItem) {
+	if line := msg.Y - p.listTop(); line >= 0 && line < len(p.lineItem) {
 		item = p.lineItem[line]
 	}
 	switch {
@@ -236,10 +239,8 @@ func (p *Palette) key(k tea.KeyMsg) tea.Cmd {
 			p.onInput, p.chatDir, p.askHint = nil, "", ""
 		case tea.KeyTab, tea.KeyShiftTab:
 			p.cycleAccount(k.Type == tea.KeyTab)
-		case tea.KeyBackspace:
-			p.input = dropLast(p.input)
-		case tea.KeyRunes, tea.KeySpace:
-			p.input += string(k.Runes)
+		default:
+			p.input, p.inputBack, _ = edit(p.input, p.inputBack, k)
 		}
 		return nil
 	}
@@ -282,14 +283,10 @@ func (p *Palette) key(k tea.KeyMsg) tea.Cmd {
 		p.cursor -= p.listHeight()
 	case "pgdown":
 		p.cursor += p.listHeight()
-	case "backspace":
-		p.query = dropLast(p.query)
-		p.cursor = 0
-	case "ctrl+u":
-		p.query, p.cursor = "", 0
 	default:
-		if k.Type == tea.KeyRunes || k.Type == tea.KeySpace {
-			p.query += string(k.Runes)
+		before := p.query
+		p.query, p.queryBack, _ = edit(p.query, p.queryBack, k)
+		if p.query != before {
 			p.cursor = 0
 		}
 	}
@@ -300,7 +297,7 @@ func (p *Palette) key(k tea.KeyMsg) tea.Cmd {
 // askFor shows an input line (prefilled with initial) and runs submit with
 // the answer.
 func (p *Palette) askFor(label, initial string, submit func(string) tea.Cmd) tea.Cmd {
-	p.ask, p.input, p.onInput, p.askHint = label, initial, submit, ""
+	p.ask, p.input, p.inputBack, p.onInput, p.askHint = label, initial, 0, submit, ""
 	return nil
 }
 
@@ -818,25 +815,12 @@ var (
 	pointerStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("4")).Bold(true)
 )
 
-// tailFit keeps the end of s, where typing happens, within n columns,
-// marking cut text with "…".
-func tailFit(s string, n int) string {
-	if lipgloss.Width(s) <= n {
-		return s
-	}
-	if n <= 0 {
-		return ""
-	}
-	r := []rune(s)
-	for len(r) > 0 && lipgloss.Width(string(r))+1 > n {
-		r = r[1:]
-	}
-	return "…" + string(r)
-}
+// listHeight is the number of list lines: the query lines, their rule and
+// the footer take the rest.
+func (p *Palette) listHeight() int { return max(p.height-max(p.head, 1)-2, 1) }
 
-// listHeight is the number of list lines: the query line, its rule and the
-// footer take three.
-func (p *Palette) listHeight() int { return max(p.height-3, 1) }
+// maxHead caps the lines a long query or message wraps to.
+func (p *Palette) maxHead() int { return max(min(6, p.height/3), 1) }
 
 // View: the query line and a rule, the list, then a key hint line. The box
 // around it is the popup's own border (outer.tmux.conf), so it also frames
@@ -846,7 +830,6 @@ func (p *Palette) View() string {
 		return ""
 	}
 	w := p.width - 2 // a space of padding on each side
-	h := p.listHeight()
 	var lines []string
 	switch {
 	case p.onYes != nil:
@@ -856,7 +839,7 @@ func (p *Palette) View() string {
 		if p.chatDir != "" && len(p.cfg.Accounts) > 1 {
 			label = focusStyle.Render(p.ask) + dimStyle.Render(" as ") + detailStyle.Render(p.chatAccount(p.chatDir)) + " "
 		}
-		lines = append(lines, label+tailFit(p.input, w-lipgloss.Width(label)-1)+"█")
+		lines = append(lines, editLines(label, p.input, p.inputBack, w, p.maxHead())...)
 	default:
 		prefix := pointerStyle.Render("❯ ")
 		if p.sub != nil {
@@ -864,8 +847,10 @@ func (p *Palette) View() string {
 		} else if p.jump {
 			prefix = focusStyle.Render("session ") + prefix
 		}
-		lines = append(lines, prefix+tailFit(p.query, w-lipgloss.Width(prefix)-1)+"█")
+		lines = append(lines, editLines(prefix, p.query, p.queryBack, w, p.maxHead())...)
 	}
+	p.head = len(lines)
+	h := p.listHeight()
 	lines = append(lines, dimStyle.Render(strings.Repeat("─", w)))
 
 	items := p.items()
