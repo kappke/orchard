@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"strings"
 
 	"orchard/internal/inbox"
 	"orchard/internal/notify"
@@ -26,6 +27,28 @@ type HookInput struct {
 	// resume this Claude later, so the turn ending doesn't mean it's done.
 	BackgroundTasks []json.RawMessage `json:"background_tasks"`
 	SessionCrons    []json.RawMessage `json:"session_crons"`
+	// StopFailure only: the error type (rate_limit, server_error, …) and
+	// its message.
+	Error        string `json:"error"`
+	ErrorDetails string `json:"error_details"`
+}
+
+// failure is a StopFailure's error as one line.
+func (in HookInput) failure() string {
+	msg := in.Error
+	if in.ErrorDetails != "" {
+		if msg != "" {
+			msg += ": "
+		}
+		msg += in.ErrorDetails
+	}
+	if msg == "" {
+		msg = "unknown error"
+	}
+	if i := strings.IndexByte(msg, '\n'); i >= 0 {
+		msg = msg[:i]
+	}
+	return msg
 }
 
 // Paused reports whether a Stop leaves work in flight that will wake
@@ -52,7 +75,7 @@ func ReadHookInput(f *os.File) HookInput {
 // fails: a broken hook must not break Claude.
 //
 // Events: idle (session start), working, waiting, stop (turn finished),
-// end (session closed).
+// failed (turn cut short by an API error), end (session closed).
 func Hook(event string, in HookInput) string {
 	socket, session, ok := tmux.CurrentSession()
 	if !ok {
@@ -94,6 +117,20 @@ func Hook(event string, in HookInput) string {
 		}
 		if prev.State != status.Idle && !srv.Watched(session) {
 			notify.Send("orchard: "+session+" finished", "Claude is done and waiting for you.")
+		}
+	case "failed":
+		// Claude takes input again, so idle (queued messages get typed in),
+		// with the error to show why it stopped.
+		msg := in.failure()
+		_ = status.Save(key, status.State{State: status.Idle, Pane: pane, Claude: claude, Config: os.Getenv("CLAUDE_CONFIG_DIR"), Error: msg})
+		if meta, ok := inbox.LoadMeta(key); ok && meta.Routine != "" {
+			if !srv.Watched(session) {
+				reapLater(key, pane)
+			}
+			return ""
+		}
+		if !srv.Watched(session) {
+			notify.Send("orchard: "+session+" stopped on an error", msg)
 		}
 	case status.Waiting:
 		write(status.Waiting)

@@ -91,6 +91,7 @@ Clicking a pane with the mouse also moves focus. In the sidebar a click opens th
   |---|---|
   | SessionStart | idle |
   | Stop | idle, or deliver waiting messages (see below) |
+  | StopFailure (the turn ended on an API error, e.g. "The response stopped arriving") | idle with the error: `✗` in the sidebar and a notification; the next prompt clears it. A routine's session closes as after Stop |
   | UserPromptSubmit, PostToolUse | working |
   | PermissionRequest, Notification (`permission_prompt`, `elicitation_dialog`) | waiting |
   | SessionEnd | removed |

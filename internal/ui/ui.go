@@ -1579,7 +1579,8 @@ func (m *Model) repoHasSession(r git.Repo) bool {
 	return false
 }
 
-// glyph: ● working, ! waiting, ○ session idle, z asleep, blank = no session.
+// glyph: ● working, ! waiting, ○ session idle, ✗ stopped on an API error,
+// z asleep, blank = no session.
 func (m *Model) glyph(name string) string {
 	if m.sleeping[name] {
 		return sleepGlyph
@@ -1592,6 +1593,10 @@ var sleepGlyph = dimStyle.Render("z")
 func stateGlyph(running bool, st status.State) string {
 	if !running {
 		return " "
+	}
+	switch {
+	case st.Error != "":
+		return errorStyle.Render("✗")
 	}
 	switch st.State {
 	case status.Working:
@@ -1679,13 +1684,15 @@ Alt+B  focus / hide sidebar
 Alt+S  same as Alt+B
 
 ● working  ! waiting
-○ idle     ✓ picked
+○ idle     ✗ API error
+z asleep   ✓ picked
 ✉ unread   ↳ spawned by`
 
 var (
 	workingStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
 	waitingStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true)
 	idleStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
+	errorStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
 	dimStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 	currentStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("4")).Bold(true)
 	selectedStyle = lipgloss.NewStyle().Reverse(true)

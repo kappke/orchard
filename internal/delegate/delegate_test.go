@@ -136,9 +136,38 @@ func TestHookStates(t *testing.T) {
 		t.Fatalf("stop notifications = %v", n)
 	}
 
+	// A turn cut short by an API error: idle again, with the error, and a
+	// notification; the next turn clears it.
+	Hook("working", HookInput{})
+	Hook("failed", HookInput{Error: "server_error", ErrorDetails: "The response stopped arriving.\nmore"})
+	if s, _ := status.Read(key("api")); s.State != status.Idle || s.Error != "server_error: The response stopped arriving." || s.Claude != "c-1" {
+		t.Fatalf("after failed: %+v", s)
+	}
+	if n := f.Notifications(); len(n) != 3 || !strings.Contains(n[2], "api stopped on an error") {
+		t.Fatalf("failed notifications = %v", n)
+	}
+	Hook("working", HookInput{})
+	if s, _ := status.Read(key("api")); s.Error != "" {
+		t.Fatalf("error kept on the next turn: %+v", s)
+	}
+
 	Hook("end", HookInput{})
 	if _, ok := status.Read(key("api")); ok {
 		t.Fatal("state kept after end")
+	}
+}
+
+func TestHookFailedReapsRoutine(t *testing.T) {
+	f := setup(t)
+	f.Inside(socket, f.Session(socket, "routine/deps", ""))
+	_ = inbox.SaveMeta(key("routine/deps"), inbox.Meta{Routine: "deps"})
+	reaped := 0
+	orig := reapLater
+	reapLater = func(string, string) { reaped++ }
+	t.Cleanup(func() { reapLater = orig })
+	Hook("failed", HookInput{Error: "rate_limit"})
+	if reaped != 1 {
+		t.Fatalf("reaped %d times after a failed turn", reaped)
 	}
 }
 

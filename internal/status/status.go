@@ -19,10 +19,13 @@ const (
 )
 
 type State struct {
-	State   string    `json:"state"`
-	Pane    string    `json:"pane,omitempty"`       // tmux pane Claude runs in
-	Claude  string    `json:"claude,omitempty"`     // Claude Code session id, for --resume
-	Config  string    `json:"config_dir,omitempty"` // CLAUDE_CONFIG_DIR Claude runs with
+	State  string `json:"state"`
+	Pane   string `json:"pane,omitempty"`       // tmux pane Claude runs in
+	Claude string `json:"claude,omitempty"`     // Claude Code session id, for --resume
+	Config string `json:"config_dir,omitempty"` // CLAUDE_CONFIG_DIR Claude runs with
+	// Error is why the last turn stopped (an API error) when it didn't
+	// finish; State is Idle then, since Claude takes input again.
+	Error   string    `json:"error,omitempty"`
 	Updated time.Time `json:"updated"`
 }
 

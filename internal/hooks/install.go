@@ -44,6 +44,9 @@ var events = []event{
 	{"PermissionRequest", "", "waiting"},
 	{"Notification", "permission_prompt|elicitation_dialog", "waiting"},
 	{"Stop", "", "stop"},
+	// A turn cut short by an API error fires this instead of Stop, which
+	// would leave the session "working" for good.
+	{"StopFailure", "", "failed"},
 	{"SessionEnd", "", "end"},
 }
 
