@@ -25,8 +25,11 @@ type State struct {
 	Config string `json:"config_dir,omitempty"` // CLAUDE_CONFIG_DIR Claude runs with
 	// Error is why the last turn stopped (an API error) when it didn't
 	// finish; State is Idle then, since Claude takes input again.
-	Error   string    `json:"error,omitempty"`
-	Updated time.Time `json:"updated"`
+	Error string `json:"error,omitempty"`
+	// Background: the last turn ended with Claude's own background tasks or
+	// scheduled wakeups pending, which sleeping the session would kill.
+	Background bool      `json:"background,omitempty"`
+	Updated    time.Time `json:"updated"`
 }
 
 func Dir() string {

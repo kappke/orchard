@@ -395,6 +395,49 @@ func (s Server) PaneSessions() (Panes, error) {
 	return panes, nil
 }
 
+// Pane is one pane of a session: its window, process and the command in its
+// foreground.
+type Pane struct {
+	ID, Window, Command string
+	PID                 int
+}
+
+// SessionPanes lists the panes of session name.
+func (s Server) SessionPanes(name string) ([]Pane, error) {
+	out, err := s.Output("list-panes", "-s", "-t", "="+name, "-F", "#{pane_id}\t#{window_name}\t#{pane_current_command}\t#{pane_pid}")
+	if err != nil {
+		return nil, err
+	}
+	var panes []Pane
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Split(line, "\t")
+		if len(f) != 4 {
+			continue
+		}
+		pid, err := strconv.Atoi(f[3])
+		if err != nil {
+			continue
+		}
+		panes = append(panes, Pane{ID: f[0], Window: f[1], Command: f[2], PID: pid})
+	}
+	return panes, nil
+}
+
+// ProcessParents lists processes that have children: parent pid → true.
+func ProcessParents() map[int]bool {
+	out, err := exec.Command("ps", "-A", "-o", "ppid=").Output()
+	parents := map[int]bool{}
+	if err != nil {
+		return parents
+	}
+	for _, f := range strings.Fields(string(out)) {
+		if n, err := strconv.Atoi(f); err == nil {
+			parents[n] = true
+		}
+	}
+	return parents
+}
+
 // SessionOfPID finds, among panes (PaneSessions), the session whose pane is
 // an ancestor of pid.
 func SessionOfPID(pid int, panes map[int]string) (string, bool) {

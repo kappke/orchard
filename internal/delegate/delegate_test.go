@@ -186,9 +186,16 @@ func TestHookStopReapsRoutineOnlyWhenDone(t *testing.T) {
 	if reaped != 0 {
 		t.Fatalf("reaped while background work was in flight")
 	}
+	// Also keeps SleepIdle off it.
+	if st, _ := status.Read(key("routine/deps")); !st.Background {
+		t.Error("status doesn't record the pending background work")
+	}
 	Hook("stop", HookInput{BackgroundTasks: []json.RawMessage{}})
 	if reaped != 1 {
 		t.Fatalf("reaped %d times once done", reaped)
+	}
+	if st, _ := status.Read(key("routine/deps")); st.Background {
+		t.Error("background still recorded once done")
 	}
 }
 

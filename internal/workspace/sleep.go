@@ -200,8 +200,9 @@ func SleepIdle(cfg *config.Config, srv tmux.Server, now time.Time) ([]string, er
 	}
 	ids := srv.SessionIDs()
 	type info struct {
-		parent string
-		awake  bool // must stay open: in use, busy, or never sleeps
+		parent     string
+		awake      bool // must stay open: in use, busy, or never sleeps
+		claudePane string
 	}
 	sessions := map[string]*info{}
 	for _, line := range strings.Split(out, "\n") {
@@ -226,8 +227,9 @@ func SleepIdle(cfg *config.Config, srv tmux.Server, now time.Time) ([]string, er
 		}
 		in.awake = f[1] != "0" || name == HomeSession || isAgentChat(name) ||
 			(hasMeta && meta.Routine != "") ||
-			(hasStatus && (st.State == status.Working || st.State == status.Waiting)) ||
+			(hasStatus && (st.State == status.Working || st.State == status.Waiting || st.Background)) ||
 			inbox.Count(key) > 0 || now.Sub(last) < after
+		in.claudePane = st.Pane
 		sessions[name] = in
 	}
 	// Agents' chats are kept open, so their spawned sessions form trees of
@@ -251,6 +253,7 @@ func SleepIdle(cfg *config.Config, srv tmux.Server, now time.Time) ([]string, er
 	}
 	var slept []string
 	var errs []error
+	var parents map[int]bool
 	roots := make([]string, 0, len(trees))
 	for r := range trees {
 		roots = append(roots, r)
@@ -261,6 +264,13 @@ func SleepIdle(cfg *config.Config, srv tmux.Server, now time.Time) ([]string, er
 		if slices.ContainsFunc(tree, func(n string) bool { return sessions[n].awake }) {
 			continue
 		}
+		// Checked last, only for trees that would sleep: it lists processes.
+		if parents == nil {
+			parents = tmux.ProcessParents()
+		}
+		if slices.ContainsFunc(tree, func(n string) bool { return runsSomething(cfg, srv, n, sessions[n].claudePane, parents) }) {
+			continue
+		}
 		sort.Slice(tree, func(i, j int) bool { return tree[i] == root || (tree[j] != root && tree[i] < tree[j]) })
 		if err := Sleep(srv, tree...); err != nil {
 			errs = append(errs, err)
@@ -269,6 +279,32 @@ func SleepIdle(cfg *config.Config, srv tmux.Server, now time.Time) ([]string, er
 		slept = append(slept, tree...)
 	}
 	return slept, errors.Join(errs...)
+}
+
+// runsSomething: a terminal of session name has a process running in it
+// (in the foreground or as a background job), which sleep would kill.
+// Claude's pane and windows still running their configured command (an
+// editor, say) don't count: those come back on wake.
+func runsSomething(cfg *config.Config, srv tmux.Server, name, claudePane string, parents map[int]bool) bool {
+	panes, err := srv.SessionPanes(name)
+	if err != nil {
+		return false
+	}
+	configured := map[string]string{}
+	for _, w := range cfg.Windows {
+		if f := strings.Fields(w.Cmd); len(f) > 0 {
+			configured[w.Name] = filepath.Base(f[0])
+		}
+	}
+	for _, p := range panes {
+		if p.ID == claudePane || p.Command == "claude" || p.Command == configured[p.Window] {
+			continue
+		}
+		if parents[p.PID] {
+			return true
+		}
+	}
+	return false
 }
 
 func unixTime(s string) time.Time {

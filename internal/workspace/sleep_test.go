@@ -109,18 +109,31 @@ func TestSleepWake(t *testing.T) {
 func TestSleepIdle(t *testing.T) {
 	e := testenv.New(t)
 	srv := tmux.Server{Socket: "work"}
-	cfg := &config.Config{SleepAfter: "1h", Agents: []config.Agent{{Name: "reviewer"}}}
-	for _, name := range []string{HomeSession, "busy", "busy/kid", "quiet", "quiet/kid", "agent/reviewer", "agent/reviewer/quiet", "nightly", "mail"} {
+	cfg := &config.Config{SleepAfter: "1h", Agents: []config.Agent{{Name: "reviewer"}}, Windows: []config.Window{{Name: "code", Cmd: "sleep 600"}}}
+	for _, name := range []string{HomeSession, "busy", "busy/kid", "quiet", "quiet/kid", "agent/reviewer", "agent/reviewer/quiet", "nightly", "mail", "server", "server/kid", "bg"} {
 		if err := create(srv, name, e.Home, config.Account{Dir: "~/.claude"}, []config.Window{{Name: "term"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// A window running its configured command (an editor) comes back on
+	// wake, so it doesn't keep the session open.
+	if err := create(srv, "editor", e.Home, config.Account{Dir: "~/.claude"}, cfg.Windows); err != nil {
+		t.Fatal(err)
+	}
+	// A dev server in a terminal keeps its whole tree awake.
+	if err := srv.Run("send-keys", "-t", "=server/kid:term", "sleep 600", "Enter"); err != nil {
+		t.Fatal(err)
+	}
+	panes, _ := srv.SessionPanes("server/kid")
+	testenv.WaitFor(t, 5*time.Second, "the server process", func() bool { return tmux.ProcessParents()[panes[0].PID] })
+	_ = status.Save(status.Key("work", "bg"), status.State{State: status.Idle, Background: true})
 	parent := func(child, p string) {
 		_ = inbox.SaveMeta(status.Key("work", child), inbox.Meta{Parent: status.Key("work", p)})
 	}
 	parent("busy/kid", "busy")
 	parent("quiet/kid", "quiet")
 	parent("agent/reviewer/quiet", "agent/reviewer")
+	parent("server/kid", "server")
 	_ = inbox.SaveMeta(status.Key("work", "nightly"), inbox.Meta{Routine: "nightly"})
 	// Claude working in the child keeps the whole tree awake.
 	_ = status.Save(status.Key("work", "busy/kid"), status.State{State: status.Working})
@@ -136,7 +149,7 @@ func TestSleepIdle(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(slept)
-	if got := strings.Join(slept, " "); got != "agent/reviewer/quiet quiet quiet/kid" {
+	if got := strings.Join(slept, " "); got != "agent/reviewer/quiet editor quiet quiet/kid" {
 		t.Fatalf("slept %q", got)
 	}
 	cfg.SleepAfter = "off"

@@ -131,7 +131,7 @@ func Hook(event string, in HookInput) string {
 			out, _ := json.Marshal(map[string]string{"decision": "block", "reason": inbox.Format(msgs)})
 			return string(out)
 		}
-		write(status.Idle)
+		_ = status.Save(key, status.State{State: status.Idle, Pane: pane, Claude: claude, Config: os.Getenv("CLAUDE_CONFIG_DIR"), Background: in.Paused()})
 		// A routine's session closes once Claude is done, unless the user is
 		// watching it (then they've taken over) or it is only waiting on its
 		// own background work.
