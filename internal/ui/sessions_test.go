@@ -172,6 +172,30 @@ func TestAgentsPanel(t *testing.T) {
 	}
 }
 
+func TestBlurredHighlightsCurrent(t *testing.T) {
+	m := &Model{
+		cfg:      &config.Config{Agents: []config.Agent{{Name: "reviewer"}}},
+		sessions: map[string]bool{"api": true, "agent/reviewer": true},
+		current:  "agent/reviewer",
+		scanned:  true, follow: true, width: 30, panel: sessionsPanel, blurred: true,
+	}
+	m.followCurrent()
+	if m.panel != agentsPanel {
+		t.Errorf("panel = %d after following into an agent's chat", m.panel)
+	}
+	m.panel = sessionsPanel // the cursor left on api must not show while blurred
+	if got := m.sessionLook(sessionsPanel, 0, 0, "api"); got != noCursor {
+		t.Errorf("api look = %d while the current session is the reviewer", got)
+	}
+	if got := m.sessionLook(agentsPanel, 0, 5, "agent/reviewer"); got != blurredCursor {
+		t.Errorf("reviewer look = %d, want highlighted", got)
+	}
+	m.blurred = false
+	if got := m.sessionLook(sessionsPanel, 0, 0, "api"); got != focusedCursor {
+		t.Errorf("focused cursor look = %d", got)
+	}
+}
+
 func TestFoldPanels(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	m := &Model{

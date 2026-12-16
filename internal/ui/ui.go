@@ -1537,6 +1537,9 @@ func (m *Model) followCurrent() {
 		for i, r := range order {
 			if m.sessionNameOf(r) == m.current {
 				*cursor, found = i, true
+				if m.panel == sessionsPanel || m.panel == agentsPanel {
+					m.panel = panel
+				}
 			}
 		}
 	}
@@ -1880,9 +1883,7 @@ func (m *Model) sessionsBox(panel int, title string, order []row, height int) st
 		if panel == agentsPanel {
 			label = m.agentLabel(name)
 		}
-		// The cursor shows only in the panel last used: the other list's
-		// cursor would look like a second current session.
-		lines = append(lines, m.renderSession(order[i], label, rowLook(i == *cursor && m.panel == panel, focused, m.hover == pointer{panel, i}), w))
+		lines = append(lines, m.renderSession(order[i], label, m.sessionLook(panel, i, *cursor, name), w))
 	}
 	b := box(title, lines, m.width, height, focused, len(order), *offset)
 	if hidden := len(order) - h; hidden > 0 && h > 0 {
@@ -1893,6 +1894,17 @@ func (m *Model) sessionsBox(panel int, title string, order []row, height int) st
 		b = labelBottom(b, fmt.Sprintf(" +%d %s ", hidden, noun), m.width, focused)
 	}
 	return b
+}
+
+// sessionLook: the cursor shows only in the panel last used, since the other
+// list's cursor would look like a second current session. While the work
+// pane has focus the cursor means nothing, so the current session takes the
+// highlight instead.
+func (m *Model) sessionLook(panel, i, cursor int, name string) highlight {
+	if m.blurred {
+		return cursorAt(name == m.current, false)
+	}
+	return rowLook(i == cursor && m.panel == panel, true, m.hover == pointer{panel, i})
 }
 
 func (m *Model) reposBox(height int) string {
