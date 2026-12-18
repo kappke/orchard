@@ -88,16 +88,19 @@ func SaveSnapshot(srv tmux.Server) error {
 	data, _ := json.MarshalIndent(saved, "", "  ")
 	path := snapshotFile(srv.Socket, 0)
 	if old, err := os.ReadFile(path); err == nil {
-		if bytes.Equal(old, data) {
-			return nil
-		}
 		var prev []SavedSession
 		// Put to sleep, not lost: Wake brings them back.
 		asleep := map[string]bool{}
 		for _, s := range Sleeping(srv.Socket) {
 			asleep[s.Name] = true
 		}
-		if json.Unmarshal(old, &prev) == nil && dropsSessions(slices.DeleteFunc(prev, func(s SavedSession) bool { return asleep[s.Name] }), saved) {
+		if json.Unmarshal(old, &prev) == nil {
+			_ = recordClosed(srv.Socket, ids, prev, saved, asleep)
+		}
+		if bytes.Equal(old, data) {
+			return nil
+		}
+		if dropsSessions(slices.DeleteFunc(prev, func(s SavedSession) bool { return asleep[s.Name] }), saved) {
 			rotateSnapshots(srv.Socket)
 		}
 	}

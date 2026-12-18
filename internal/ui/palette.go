@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -41,6 +42,7 @@ type Palette struct {
 
 	executions []routine.Execution // past routine runs, newest first
 	notices    []notice.Notice
+	closed     []workspace.ClosedTree // newest first
 
 	query          string
 	queryBack      int  // cursor position in query, from its end (edit)
@@ -110,6 +112,7 @@ type paletteSnapshot struct {
 
 	executions []routine.Execution
 	notices    []notice.Notice
+	closed     []workspace.ClosedTree
 }
 
 // Palette views RunPalette can open on instead of the default list.
@@ -141,7 +144,7 @@ func (p *Palette) Init() tea.Cmd {
 	return tea.Batch(
 		func() tea.Msg {
 			snap := paletteSnapshot{sessions: srv.Sessions(), states: status.ReadAll(), paths: srv.SessionPaths(),
-				executions: routine.LoadExecutions(), notices: notice.List()}
+				executions: routine.LoadExecutions(), notices: notice.List(), closed: workspace.Closed(srv.Socket)}
 			snap.parents, _ = loadInbox(srv, snap.sessions)
 			snap.sleeping = loadSleeping(srv.Socket, snap.sessions)
 			if tty := innerClient(); tty != "" {
@@ -160,7 +163,7 @@ func (p *Palette) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case paletteSnapshot:
 		p.sessions, p.states, p.paths, p.current = msg.sessions, msg.states, msg.paths, msg.current
 		p.sleeping = msg.sleeping
-		p.parents, p.executions, p.notices = msg.parents, msg.executions, msg.notices
+		p.parents, p.executions, p.notices, p.closed = msg.parents, msg.executions, msg.notices, msg.closed
 	case reposMsg:
 		p.repos = msg
 	case configErrMsg:
@@ -512,6 +515,9 @@ func (p *Palette) commands() []paletteItem {
 		items[i].pinned = true
 	}
 	items = append(items, p.noticesCommand())
+	if len(p.closed) > 0 {
+		items = append(items, cmd("Reopen closed session…", p.showClosed))
+	}
 	items = append(items, create("New chat", func() tea.Cmd { return chatIn(p.cfg.ChatDir) }))
 	if dir := p.paths[p.current]; dir != "" {
 		items = append(items, create("New chat here ("+tildePath(dir)+")", func() tea.Cmd { return chatIn(dir) }))
@@ -999,4 +1005,38 @@ func highlightRunes(s string, off int, matched map[int]bool, selected bool, styl
 		}
 	}
 	return b.String()
+}
+
+// showClosed lists the session trees closed lately, newest first; picking
+// one reopens the whole tree, Claude resumed, and switches to its root.
+func (p *Palette) showClosed() tea.Cmd {
+	now := time.Now()
+	var items []paletteItem
+	for _, t := range p.closed {
+		root := t.Root().Name
+		it := paletteItem{name: root, detail: tildePath(t.Root().Dir), hint: noticeTime(t.Closed, now),
+			glyph: dimStyle.Render("↺")}
+		if n := len(t.Sessions) - 1; n > 0 {
+			it.name += fmt.Sprintf(" +%d", n)
+		}
+		cfg, srv := p.cfg, p.srv
+		it.act = func() tea.Cmd {
+			return func() tea.Msg {
+				opened, err := workspace.Reopen(cfg, srv, root)
+				if len(opened) == 0 && err != nil {
+					return doneMsg{err: err}
+				}
+				done := switchWork(srv, root)
+				if len(opened) > 1 {
+					done.msg = "reopened " + strings.Join(opened, ", ")
+				}
+				if done.err == nil {
+					done.err = err
+				}
+				return done
+			}
+		}
+		items = append(items, it)
+	}
+	return p.pick("reopen", items)
 }

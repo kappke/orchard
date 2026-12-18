@@ -12,6 +12,7 @@ import (
 	"orchard/internal/git"
 	"orchard/internal/routine"
 	"orchard/internal/selfupdate"
+	"orchard/internal/workspace"
 )
 
 func TestFuzzy(t *testing.T) {
@@ -235,5 +236,32 @@ func TestPaletteChangelog(t *testing.T) {
 	}
 	if cmd := p.key(tea.KeyMsg{Type: tea.KeyEsc}); cmd == nil {
 		t.Error("esc on the changelog popup didn't close it")
+	}
+}
+
+func TestPaletteReopenClosed(t *testing.T) {
+	p := &Palette{cfg: &config.Config{}, sessions: map[string]bool{}}
+	p.query = "reopen"
+	for _, it := range p.items() {
+		if it.name == "Reopen closed session…" {
+			t.Fatal("offered with nothing closed")
+		}
+	}
+	p.closed = []workspace.ClosedTree{
+		{Sessions: []workspace.SavedSession{{Name: "api", Dir: "/src/api"}, {Name: "api/kid", Dir: "/src/api"}}},
+		{Sessions: []workspace.SavedSession{{Name: "chat", Dir: "/chats"}}},
+	}
+	items := p.items()
+	if len(items) == 0 || items[0].name != "Reopen closed session…" {
+		t.Fatalf("items = %v", items)
+	}
+	items[0].act()
+	p.query = ""
+	var got []string
+	for _, it := range p.items() {
+		got = append(got, it.name)
+	}
+	if !slices.Equal(got, []string{"api +1", "chat"}) {
+		t.Errorf("closed list = %q", got)
 	}
 }

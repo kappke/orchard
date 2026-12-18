@@ -145,44 +145,21 @@ func ForgetSleeping(socket string, names ...string) error {
 // sleepingTree is the sleeping tree holding name, root first, each session
 // before the ones it spawned.
 func sleepingTree(list []SleepingSession, name string) []SleepingSession {
+	saved := make([]SavedSession, len(list))
 	byName := map[string]SleepingSession{}
-	children := map[string][]string{}
-	for _, s := range list {
-		byName[s.Name] = s
+	for i, s := range list {
+		saved[i], byName[s.Name] = s.SavedSession, s
 	}
-	if _, ok := byName[name]; !ok {
-		return nil
-	}
-	for _, s := range list {
-		if _, ok := byName[s.Parent]; ok && s.Parent != s.Name {
-			children[s.Parent] = append(children[s.Parent], s.Name)
+	for _, tree := range savedTrees(saved) {
+		if slices.ContainsFunc(tree, func(s SavedSession) bool { return s.Name == name }) {
+			out := make([]SleepingSession, len(tree))
+			for i, s := range tree {
+				out[i] = byName[s.Name]
+			}
+			return out
 		}
 	}
-	root := name
-	for i := 0; i < 64; i++ {
-		p := byName[root].Parent
-		if _, ok := byName[p]; !ok || p == root {
-			break
-		}
-		root = p
-	}
-	var tree []SleepingSession
-	seen := map[string]bool{}
-	var add func(string)
-	add = func(n string) {
-		if seen[n] {
-			return
-		}
-		seen[n] = true
-		tree = append(tree, byName[n])
-		kids := children[n]
-		sort.Strings(kids)
-		for _, k := range kids {
-			add(k)
-		}
-	}
-	add(root)
-	return tree
+	return nil
 }
 
 // SleepIdle puts to sleep every session tree that has gone cfg.SleepAfter
