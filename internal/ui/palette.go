@@ -550,9 +550,30 @@ func (p *Palette) commands() []paletteItem {
 	newWorktree := func(repo git.Repo) tea.Cmd {
 		return p.askFor("branch in "+repo.Name, "", func(branch string) tea.Cmd { return p.addWorktree(repo, branch) })
 	}
-	if repo, ok := p.currentRepo(); ok {
+	repo, wt, inWorktree := p.currentWorktree()
+	if inWorktree {
 		items = append(items, create("New worktree here ("+repo.Name+")", func() tea.Cmd { return newWorktree(repo) }))
 	}
+	if inWorktree && deletable(wt) {
+		items = append(items, destroy("Delete current worktree ("+p.current+")", func() tea.Cmd { return p.deleteWorktree(repo, wt) }))
+	}
+	items = append(items, destroy("Delete worktree…", func() tea.Cmd {
+		var wts []paletteItem
+		for _, repo := range p.repos {
+			for _, wt := range repo.Worktrees {
+				if !deletable(wt) {
+					continue
+				}
+				it := paletteItem{name: repo.Name + " " + wt.Label(), detail: tildePath(wt.Path), glyph: dimStyle.Render("›"),
+					act: func() tea.Cmd { return p.deleteWorktree(repo, wt) }}
+				if p.sessions[tmux.SessionName(repo.Name, wt)] {
+					it.hint = "running"
+				}
+				wts = append(wts, it)
+			}
+		}
+		return p.pick("delete worktree", wts)
+	}))
 	items = append(items, create("New worktree in repo…", func() tea.Cmd {
 		var repos []paletteItem
 		for _, repo := range p.repos {
@@ -639,16 +660,50 @@ func looksLikePath(query string) bool {
 }
 
 // currentRepo is the repo whose worktree the current session shows.
-func (p *Palette) currentRepo() (git.Repo, bool) {
+func (p *Palette) currentWorktree() (git.Repo, git.Worktree, bool) {
 	for _, repo := range p.repos {
 		for _, wt := range repo.Worktrees {
 			if tmux.SessionName(repo.Name, wt) == p.current {
-				return repo, true
+				return repo, wt, true
 			}
 		}
 	}
-	return git.Repo{}, false
+	return git.Repo{}, git.Worktree{}, false
 }
+
+// deleteWorktree asks, then removes wt and kills the sessions started in it
+// (its own and any spawned there), spawned ones first.
+func (p *Palette) deleteWorktree(repo git.Repo, wt git.Worktree) tea.Cmd {
+	var kill []string
+	for name := range p.sessions {
+		dir := p.paths[name]
+		if dir == wt.Path || strings.HasPrefix(dir, strings.TrimSuffix(wt.Path, "/")+"/") {
+			kill = append(kill, name)
+		}
+	}
+	depth := func(name string) int {
+		d := 0
+		for seen := map[string]bool{}; p.parents[name] != "" && !seen[name]; d++ {
+			seen[name], name = true, p.parents[name]
+		}
+		return d
+	}
+	sort.Slice(kill, func(i, j int) bool {
+		if di, dj := depth(kill[i]), depth(kill[j]); di != dj {
+			return di > dj
+		}
+		return kill[i] < kill[j]
+	})
+	question := "delete worktree " + repo.Name + " " + wt.Label() + "?"
+	if len(kill) > 0 {
+		question = fmt.Sprintf("delete worktree %s %s and kill %s?", repo.Name, wt.Label(), strings.Join(kill, ", "))
+	}
+	return p.confirm(question, func() tea.Cmd { return deleteWorktree(p.srv, repo, wt, kill) })
+}
+
+// deletable: linked worktrees that exist (not the main checkout, not a
+// branch without one).
+func deletable(wt git.Worktree) bool { return !wt.Main && !wt.Missing }
 
 // chat opens a new session outside repos in dir with Claude started on text
 // (or idle when text is empty), named after the text's first words, or chat,

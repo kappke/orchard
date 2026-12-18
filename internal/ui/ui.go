@@ -1009,13 +1009,27 @@ func (m *Model) confirm(prompt string, onYes func() tea.Cmd) {
 // deleteWorktree runs `git worktree remove`, which refuses when the worktree
 // has changes; the branch is kept.
 func (m *Model) deleteWorktree(repo git.Repo, wt git.Worktree) tea.Cmd {
-	key := status.Key(m.cfg.Socket, tmux.SessionName(repo.Name, wt))
+	return deleteWorktree(m.srv, repo, wt, nil)
+}
+
+// deleteWorktree removes wt, then kills the sessions running in it (kill,
+// spawned ones first), so a refused removal leaves them running.
+func deleteWorktree(srv tmux.Server, repo git.Repo, wt git.Worktree, kill []string) tea.Cmd {
+	key := status.Key(srv.Socket, tmux.SessionName(repo.Name, wt))
 	return func() tea.Msg {
 		if err := git.RemoveWorktree(repo.Path, wt.Path); err != nil {
 			return doneMsg{err: err}
 		}
 		inbox.Forget(key)
-		return doneMsg{msg: "deleted worktree " + wt.Label() + " (branch kept)", rescan: true}
+		msg := "deleted worktree " + wt.Label() + " (branch kept)"
+		if len(kill) > 0 {
+			d := killSessions(srv, kill...)().(doneMsg)
+			if d.err != nil {
+				return doneMsg{err: fmt.Errorf("%s, but: %w", msg, d.err), rescan: true}
+			}
+			msg += ", " + d.msg
+		}
+		return doneMsg{msg: msg, rescan: true}
 	}
 }
 

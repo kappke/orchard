@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +15,8 @@ import (
 	"orchard/internal/git"
 	"orchard/internal/routine"
 	"orchard/internal/selfupdate"
+	"orchard/internal/testenv"
+	"orchard/internal/tmux"
 	"orchard/internal/workspace"
 )
 
@@ -263,5 +268,84 @@ func TestPaletteReopenClosed(t *testing.T) {
 	}
 	if !slices.Equal(got, []string{"api +1", "chat"}) {
 		t.Errorf("closed list = %q", got)
+	}
+}
+
+func TestPaletteDeleteWorktree(t *testing.T) {
+	e := testenv.New(t)
+	srv := tmux.Server{Socket: "work"}
+	repoDir := filepath.Join(e.Home, "api")
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repoDir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run("init", "-q", "-b", "main")
+	run("commit", "-q", "--allow-empty", "-m", "init")
+	fixDir := filepath.Join(e.Home, "api-fix")
+	run("worktree", "add", "-q", "-b", "fix", fixDir)
+	repo := git.Repo{Name: "api", Path: repoDir, Worktrees: []git.Worktree{
+		{Path: repoDir, Branch: "main", Main: true},
+		{Path: fixDir, Branch: "fix"},
+	}}
+	fix := tmux.SessionName("api", repo.Worktrees[1])
+	for name, dir := range map[string]string{"home": e.Home, fix: fixDir, "kid": fixDir} {
+		if err := srv.NewSession("-d", "-s", name, "-c", dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := &Palette{
+		cfg: &config.Config{Socket: "work"}, srv: srv, repos: []git.Repo{repo},
+		sessions: map[string]bool{"home": true, fix: true, "kid": true},
+		paths:    map[string]string{"home": e.Home, fix: fixDir, "kid": fixDir},
+		parents:  map[string]string{"kid": fix},
+		current:  fix,
+	}
+	p.query = "delete"
+	var got []string
+	var del paletteItem
+	for _, it := range p.items() {
+		got = append(got, it.name)
+		if strings.HasPrefix(it.name, "Delete current worktree") {
+			del = it
+		}
+	}
+	if !slices.Contains(got, "Delete current worktree ("+fix+")") || !slices.Contains(got, "Delete worktree…") {
+		t.Fatalf("commands = %q", got)
+	}
+	del.act()
+	if want := "delete worktree api fix and kill kid, " + fix + "?"; p.prompt != want {
+		t.Fatalf("prompt = %q, want %q", p.prompt, want)
+	}
+	msg := deleteWorktree(srv, repo, repo.Worktrees[1], []string{"kid", fix})().(doneMsg)
+	if msg.err != nil {
+		t.Fatal(msg.err)
+	}
+	if _, err := os.Stat(fixDir); !os.IsNotExist(err) {
+		t.Errorf("worktree still there: %v", err)
+	}
+	if running := srv.Sessions(); running[fix] || running["kid"] || !running["home"] {
+		t.Errorf("sessions after delete = %v", running)
+	}
+
+	// A dirty worktree is refused, and its session keeps running.
+	run("worktree", "add", "-q", "-b", "wip", fixDir)
+	if err := os.WriteFile(filepath.Join(fixDir, "wip.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.NewSession("-d", "-s", fix, "-c", fixDir); err != nil {
+		t.Fatal(err)
+	}
+	if msg := deleteWorktree(srv, repo, repo.Worktrees[1], []string{fix})().(doneMsg); msg.err == nil {
+		t.Error("dirty worktree deleted")
+	}
+	if !srv.Sessions()[fix] {
+		t.Error("session killed though the worktree stayed")
 	}
 }
