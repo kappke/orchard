@@ -321,13 +321,18 @@ const OuterSocket = "orchard"
 // CurrentSession identifies the tmux server (socket name) and session of the
 // pane this process runs in, using $TMUX and $TMUX_PANE.
 func CurrentSession() (socket, session string, ok bool) {
-	path, _, _ := strings.Cut(os.Getenv("TMUX"), ",")
-	pane := os.Getenv("TMUX_PANE")
+	return SessionOfPane(os.Getenv("TMUX"), os.Getenv("TMUX_PANE"))
+}
+
+// SessionOfPane is the session holding pane on the server a $TMUX value
+// (socket path, server pid, session) names.
+func SessionOfPane(tmuxEnv, pane string) (socket, session string, ok bool) {
+	path, _, _ := strings.Cut(tmuxEnv, ",")
 	if path == "" || pane == "" {
 		return "", "", false
 	}
-	out, err := exec.Command("tmux", "display-message", "-p", "-t", pane, "#{session_name}").Output()
-	if err != nil {
+	out, err := exec.Command("tmux", "-S", path, "display-message", "-p", "-t", pane, "#{session_name}").Output()
+	if err != nil || strings.TrimSpace(string(out)) == "" {
 		return "", "", false
 	}
 	return filepath.Base(path), strings.TrimSpace(string(out)), true
@@ -445,12 +450,13 @@ func SessionOfPID(pid int, panes map[int]string) (string, bool) {
 		if name, ok := panes[pid]; ok {
 			return name, true
 		}
-		pid = parentPID(pid)
+		pid = ParentPID(pid)
 	}
 	return "", false
 }
 
-func parentPID(pid int) int {
+// ParentPID is pid's parent, 0 when unknown.
+func ParentPID(pid int) int {
 	if data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
 		return ParseStatPPID(string(data))
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -541,5 +542,37 @@ func TestHookFailedTellsRequester(t *testing.T) {
 	Hook("failed", HookInput{Error: "server_error"})
 	if n := inbox.Count(key("asker")); n != 1 || inbox.Count(key("agent/reviewer")) != 0 {
 		t.Fatalf("asker inbox %d, chat inbox %d", n, inbox.Count(key("agent/reviewer")))
+	}
+}
+
+// A conversation sent to the background runs without $TMUX: the hook finds
+// its session through the conversation it was forked from.
+func TestHookSessionBackground(t *testing.T) {
+	f := setup(t)
+	f.Session(socket, "api", "")
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_PANE", "")
+	_ = status.Save(key("api"), status.State{State: status.Working, Pane: "%9", Claude: "old"})
+	// Stands in for Claude's background process, forked with --resume.
+	cmd := exec.Command("sh", "-c", "sleep 30; :", "--resume", "/x/projects/old.jsonl")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+
+	testenv.WaitFor(t, 5*time.Second, "the process to start", func() bool {
+		return slices.Contains(tmux.ProcArgs(cmd.Process.Pid), "--resume")
+	})
+	sock, session, pane, ok := hookSession("new", cmd.Process.Pid)
+	if !ok || sock != socket || session != "api" || pane != "%9" {
+		t.Fatalf("hookSession = %q %q %q %v", sock, session, pane, ok)
+	}
+	// Once recorded, the new id finds it on its own.
+	_ = status.Save(key("api"), status.State{State: status.Idle, Pane: "%9", Claude: "new"})
+	if _, session, _, ok := hookSession("new", os.Getpid()); !ok || session != "api" {
+		t.Errorf("by its own id: %q %v", session, ok)
+	}
+	if _, _, _, ok := hookSession("unknown", os.Getpid()); ok {
+		t.Error("found a session for a conversation no session ran")
 	}
 }

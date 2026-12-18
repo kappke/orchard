@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"orchard/internal/config"
@@ -96,6 +97,55 @@ func tellRequester(srv tmux.Server, session string, meta inbox.Meta, msg string)
 	_ = o.deliver(target, session, text, false)
 }
 
+// hookSession finds the tmux session and pane of the Claude running this
+// hook (pid is its parent). Normally from $TMUX and $TMUX_PANE. A
+// conversation sent to the background runs in a process Claude Code's daemon
+// starts without them (CLAUDE_CODE_SESSION_KIND=bg) while the pane shows it,
+// so then by the conversation: claudeID, or the one it was forked from
+// (--resume in an ancestor's command line), recorded in a session's status;
+// last, for those processes, from an ancestor's environment (the daemon
+// inherits the pane's).
+func hookSession(claudeID string, pid int) (socket, session, pane string, ok bool) {
+	if socket, session, ok := tmux.CurrentSession(); ok {
+		return socket, session, os.Getenv("TMUX_PANE"), true
+	}
+	ids := []string{claudeID}
+	var ancestors []int
+	for p, i := pid, 0; p > 1 && i < 16; p, i = tmux.ParentPID(p), i+1 {
+		ancestors = append(ancestors, p)
+		args := tmux.ProcArgs(p)
+		for j, a := range args {
+			if a == "--resume" && j+1 < len(args) {
+				ids = append(ids, strings.TrimSuffix(filepath.Base(args[j+1]), ".jsonl"))
+			}
+		}
+	}
+	states := status.ReadAll()
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		for key, st := range states {
+			sock, name, found := strings.Cut(key, "/")
+			if found && st.Claude == id && (tmux.Server{Socket: sock}).Sessions()[name] {
+				return sock, name, st.Pane, true
+			}
+		}
+	}
+	// Only for Claude's background processes: anything else run outside
+	// tmux would find whatever pane started its ancestors.
+	if os.Getenv("CLAUDE_CODE_SESSION_KIND") != "bg" {
+		return "", "", "", false
+	}
+	for _, p := range ancestors {
+		pane := tmux.ProcEnv(p, "TMUX_PANE")
+		if socket, session, ok := tmux.SessionOfPane(tmux.ProcEnv(p, "TMUX"), pane); ok {
+			return socket, session, pane, true
+		}
+	}
+	return "", "", "", false
+}
+
 // Hook handles `orchard hook <event>` from Claude Code and returns what to
 // print on stdout (a Stop decision) or "". It never loads config and never
 // fails: a broken hook must not break Claude.
@@ -103,12 +153,11 @@ func tellRequester(srv tmux.Server, session string, meta inbox.Meta, msg string)
 // Events: idle (session start), working, waiting, stop (turn finished),
 // failed (turn cut short by an API error), end (session closed).
 func Hook(event string, in HookInput) string {
-	socket, session, ok := tmux.CurrentSession()
+	socket, session, pane, ok := hookSession(in.SessionID, os.Getppid())
 	if !ok {
 		return ""
 	}
 	key := status.Key(socket, session)
-	pane := os.Getenv("TMUX_PANE")
 	prev, _ := status.Read(key)
 	srv := tmux.Server{Socket: socket}
 	// The Claude session id survives in the status so the snapshot can
